@@ -15,6 +15,8 @@ import tech.lucassantana.ledger.idempotency.InvalidIdempotencyKeyException;
 import tech.lucassantana.ledger.money.InvalidAmountException;
 import tech.lucassantana.ledger.transfer.ConcurrencyConflictException;
 import tech.lucassantana.ledger.transfer.InvalidTransferException;
+import tech.lucassantana.ledger.transfer.TransferAlreadyReversedException;
+import tech.lucassantana.ledger.transfer.TransferNotFoundException;
 
 /** Domain failures as RFC 9457 problem details, one {@code type} per failure. */
 @RestControllerAdvice
@@ -33,6 +35,16 @@ class ApiExceptionHandler {
     @ExceptionHandler
     ProblemDetail accountNotFound(AccountNotFoundException ex) {
         return problem(404, "account-not-found", ex);
+    }
+
+    @ExceptionHandler
+    ProblemDetail transferNotFound(TransferNotFoundException ex) {
+        return problem(404, "transfer-not-found", ex);
+    }
+
+    @ExceptionHandler
+    ProblemDetail transferAlreadyReversed(TransferAlreadyReversedException ex) {
+        return problem(422, "transfer-already-reversed", ex);
     }
 
     /** Draft IETF httpapi-idempotency-key-header-08: retry while the original is still running. */

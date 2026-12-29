@@ -1,15 +1,20 @@
 package tech.lucassantana.ledger.transfer;
 
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import java.io.IOException;
+import java.net.URI;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 import tech.lucassantana.ledger.idempotency.InvalidIdempotencyKeyException;
 import tech.lucassantana.ledger.money.Money;
 
@@ -44,6 +49,21 @@ class TransferController {
         return created(outcome, new DepositResponse(t.getId(), t.getToAccountId(), amount(t), t.getCreatedAt()));
     }
 
+    @PostMapping("/transfers/{id}/reversals")
+    ResponseEntity<ReversalResponse> reverse(
+            @PathVariable UUID id, @RequestHeader(IDEMPOTENCY_KEY) String key, HttpServletRequest request)
+            throws IOException {
+        if (request.getInputStream().read() != -1) {
+            var problem = new ResponseStatusException(HttpStatus.BAD_REQUEST, "A reversal request must have an empty body.");
+            problem.getBody().setType(URI.create("/problems/unexpected-reversal-body"));
+            throw problem;
+        }
+        TransferOutcome outcome = service.reverse(checked(key), id);
+        Transfer t = outcome.transfer();
+        return created(outcome, new ReversalResponse(
+                t.getId(), t.getFromAccountId(), t.getToAccountId(), amount(t), t.getCreatedAt(), t.getReversalOfId()));
+    }
+
     private static <T> ResponseEntity<T> created(TransferOutcome outcome, T body) {
         ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.CREATED);
         if (outcome.replayed()) {
@@ -70,6 +90,10 @@ class TransferController {
     }
 
     record TransferResponse(UUID id, UUID fromAccountId, UUID toAccountId, String amount, Instant createdAt) {
+    }
+
+    record ReversalResponse(UUID id, UUID fromAccountId, UUID toAccountId, String amount, Instant createdAt,
+            UUID reversalOfId) {
     }
 
     record DepositResponse(UUID id, UUID accountId, String amount, Instant createdAt) {

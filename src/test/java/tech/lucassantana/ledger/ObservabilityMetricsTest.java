@@ -158,7 +158,7 @@ class ObservabilityMetricsTest {
         assertThat(meters.find("ledger.transfer.retries").counters())
                 .allSatisfy(c -> assertThat(c.getId().getTag("strategy")).isEqualTo(strategy))
                 .extracting(c -> c.getId().getTag("operation"))
-                .containsExactlyInAnyOrder("transfer", "deposit");
+                .containsExactlyInAnyOrder("transfer", "deposit", "reversal");
     }
 
     private static UUID openWith(TransferService service, AccountRepository accounts, long cents) {

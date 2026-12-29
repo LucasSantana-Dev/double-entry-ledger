@@ -31,11 +31,15 @@ public class Transfer {
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
+    @Column(name = "reversal_of_id", updatable = false)
+    private UUID reversalOfId;
+
     protected Transfer() {
         // for JPA
     }
 
-    Transfer(UUID fromAccountId, UUID toAccountId, long amountCents) {
+    Transfer(UUID fromAccountId, UUID toAccountId, long amountCents, UUID reversalOfId) {
+        this.reversalOfId = reversalOfId;
         this.fromAccountId = fromAccountId;
         this.toAccountId = toAccountId;
         this.amountCents = amountCents;
@@ -56,6 +60,10 @@ public class Transfer {
 
     public long getAmountCents() {
         return amountCents;
+    }
+
+    public UUID getReversalOfId() {
+        return reversalOfId;
     }
 
     public Instant getCreatedAt() {

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -35,7 +36,9 @@ class AdmissionFilterTest {
                 }));
         assertThat(inside.await(5, TimeUnit.SECONDS)).isTrue();
 
-        MockHttpServletResponse rejected = run(new MockFilterChain());
+        MockHttpServletResponse rejected = new MockHttpServletResponse();
+        filter.doFilter(request("POST", "/transfers/" + UUID.randomUUID() + "/reversals"),
+                rejected, new MockFilterChain());
         assertThat(rejected.getStatus()).isEqualTo(503);
         assertThat(rejected.getHeader("Retry-After")).isEqualTo("1");
         assertThat(rejected.getContentType()).isEqualTo("application/problem+json");

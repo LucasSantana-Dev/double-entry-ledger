@@ -11,8 +11,10 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.ConcurrencyFailureException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -37,7 +39,7 @@ public class TransferService {
     /** Backoff ceiling before the second attempt; doubles each time, so about 1, 2, 4, 8 ms. */
     private static final Duration FIRST_BACKOFF = Duration.ofMillis(1);
 
-    private enum Operation { TRANSFER, DEPOSIT }
+    private enum Operation { TRANSFER, DEPOSIT, REVERSAL }
 
     private final TransactionTemplate transaction;
     private final Map<Operation, Counter> retries = new EnumMap<>(Operation.class);
@@ -92,6 +94,47 @@ public class TransferService {
         return withRetry(Operation.DEPOSIT, () -> move(idempotencyKey, Operation.DEPOSIT, Account.SETTLEMENT_ID, accountId, amount));
     }
 
+    /** Adds one compensating movement for a transfer between customers. */
+    public TransferOutcome reverse(String idempotencyKey, UUID originalId) {
+        String fingerprint = Operation.REVERSAL + ":" + originalId;
+        try {
+            return withRetry(Operation.REVERSAL, () -> {
+                Optional<TransferOutcome> previous = findReplay(idempotencyKey, fingerprint);
+                if (previous.isPresent()) {
+                    return previous.get();
+                }
+                Transfer original = transfers.findById(originalId)
+                        .orElseThrow(() -> new TransferNotFoundException(originalId));
+                if (original.getReversalOfId() != null || Account.SETTLEMENT_ID.equals(original.getFromAccountId())
+                        || Account.SETTLEMENT_ID.equals(original.getToAccountId())) {
+                    throw new InvalidTransferException("only original transfers between customer accounts can be reversed");
+                }
+                if (transfers.existsByReversalOfId(originalId)) {
+                    throw new TransferAlreadyReversedException(originalId);
+                }
+                return recordMovement(idempotencyKey, fingerprint, Operation.REVERSAL,
+                        original.getToAccountId(), original.getFromAccountId(), original.getAmountCents(), originalId);
+            });
+        } catch (DataIntegrityViolationException violation) {
+            // Another key can commit a reversal after the precheck. The database rejects the
+            // second insert and rolls back this attempt, including any balance updates.
+            if (violatesSingleReversalConstraint(violation)) {
+                throw new TransferAlreadyReversedException(originalId);
+            }
+            throw violation;
+        }
+    }
+
+    private static boolean violatesSingleReversalConstraint(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException constraint
+                    && "transfer_reversed_once".equals(constraint.getConstraintName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Runs the attempt in a fresh transaction, again after a conflict abort, up to
      * {@link #MAX_ATTEMPTS}. A conflict rolled back everything the attempt wrote, the idempotency
@@ -139,29 +182,36 @@ public class TransferService {
             throw new InvalidTransferException("source and destination must be different accounts");
         }
 
-        // 1. Idempotency (ADR 0006): one request per key at a time, and a committed key replays.
+        String fingerprint = operation + ":" + fromId + ":" + toId + ":" + amount.cents();
+        Optional<TransferOutcome> previous = findReplay(key, fingerprint);
+        if (previous.isPresent()) {
+            return previous.get();
+        }
+        return recordMovement(key, fingerprint, operation, fromId, toId, amount.cents(), null);
+    }
+
+    private Optional<TransferOutcome> findReplay(String key, String fingerprint) {
+        // One request per key at a time, and a committed key replays (ADR 0006).
         if (!keys.tryLock(key)) {
             throw new IdempotencyKeyInProgressException(key);
         }
-        String fingerprint = operation + ":" + fromId + ":" + toId + ":" + amount.cents();
-        Optional<IdempotencyKey> existing = keys.findById(key);
-        if (existing.isPresent()) {
-            return replay(key, existing.get(), fingerprint);
-        }
+        return keys.findById(key).map(existing -> replay(key, existing, fingerprint));
+    }
 
-        // 2. Change both balances under the configured concurrency strategy (ADR 0010).
-        concurrency.move(fromId, toId, amount.cents(), operation == Operation.DEPOSIT);
+    private TransferOutcome recordMovement(String key, String fingerprint, Operation operation,
+            UUID fromId, UUID toId, long cents, UUID reversalOfId) {
+        concurrency.move(fromId, toId, cents, operation == Operation.DEPOSIT);
 
-        // 3. Record why the money moved, all in this transaction. Any failure above or below
-        //    rolls back everything, the idempotency key and the event included.
-        Transfer transfer = transfers.save(new Transfer(fromId, toId, amount.cents()));
+        // A failure rolls back balances, entries, the idempotency key and the outbox event.
+        Transfer movement = new Transfer(fromId, toId, cents, reversalOfId);
+        Transfer transfer = reversalOfId == null ? transfers.save(movement) : transfers.saveAndFlush(movement);
         entries.saveAll(List.of(Entry.debit(transfer), Entry.credit(transfer)));
         keys.save(new IdempotencyKey(key, fingerprint, transfer.getId()));
 
-        // 4. The event, last (ADR 0016): its sequence is drawn after step 2 locked or read the
+        // The event, last (ADR 0016): its sequence is drawn after step 2 locked or read the
         //    accounts, so per account the sequence follows commit order.
         outbox.transferCommitted(
-                transfer.getId(), fromId, toId, amount.cents(), transfer.getCreatedAt());
+                transfer.getId(), fromId, toId, cents, transfer.getCreatedAt());
         return new TransferOutcome(transfer, false);
     }
 

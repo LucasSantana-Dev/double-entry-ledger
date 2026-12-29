@@ -85,7 +85,7 @@ One Grafana Tempo trace follows an HTTP transfer through SQL, outbox publication
 ./mvnw spring-boot:test-run
 ```
 
-The API listens on port 8080 with disposable PostgreSQL and Kafka containers. The [OpenAPI contract](src/main/resources/static/openapi.yaml) covers all four operations and is served at [localhost:8080/openapi.yaml](http://localhost:8080/openapi.yaml). Open the YAML in a local Swagger UI to browse the operations, schemas and examples.
+The API listens on port 8080 with disposable PostgreSQL and Kafka containers. The [OpenAPI contract](src/main/resources/static/openapi.yaml) covers all seven operations and is served at [localhost:8080/openapi.yaml](http://localhost:8080/openapi.yaml). Open the YAML in a local Swagger UI to browse the operations, schemas and examples.
 
 | Operation | Purpose |
 |---|---|
@@ -93,15 +93,49 @@ The API listens on port 8080 with disposable PostgreSQL and Kafka containers. Th
 | `GET /accounts/{id}` | Read an account and its current balance |
 | `POST /deposits` | Credit a customer account from the internal settlement account |
 | `POST /transfers` | Move funds between customer accounts |
+| `GET /transfers/{id}` | Inspect a committed movement and its reversal links |
+| `GET /accounts/{id}/statement` | Read projected statement lines, newest first |
+| `POST /transfers/{id}/reversals` | Return the full amount of a customer transfer |
 
-Deposits and transfers require `Idempotency-Key`. Pass amounts as decimal strings such as `"100.00"`. For a timeout or an in-progress `409`, retry with the same key and payload. For `503`, wait for the `Retry-After` interval first. A `422` can report insufficient funds, an invalid transfer or a key reused with a different payload.
+Deposits, transfers and reversals require `Idempotency-Key`. Pass amounts as decimal strings such as `"100.00"`. For a timeout or an in-progress `409`, retry with the same key and request. For `503`, wait for the `Retry-After` interval first. A `422` can report insufficient funds, an invalid transfer, a prior reversal or a key reused for a different request.
+
+### Follow a transfer through reversal
+
+With the local server running and `jq` available, open two disposable accounts, fund the first, and inspect a transfer before reversing it.
+
+```bash
+api=http://localhost:8080
+alice=$(curl -fsS -X POST "$api/accounts" | jq -r .id)
+bob=$(curl -fsS -X POST "$api/accounts" | jq -r .id)
+deposit_key=$(uuidgen)
+transfer_key=$(uuidgen)
+reversal_key=$(uuidgen)
+
+curl -fsS -X POST "$api/deposits" \
+  -H "Idempotency-Key: $deposit_key" -H 'Content-Type: application/json' \
+  -d "{\"accountId\":\"$alice\",\"amount\":\"100.00\"}"
+
+transfer_id=$(curl -fsS -X POST "$api/transfers" \
+  -H "Idempotency-Key: $transfer_key" -H 'Content-Type: application/json' \
+  -d "{\"fromAccountId\":\"$alice\",\"toAccountId\":\"$bob\",\"amount\":\"30.00\"}" | jq -r .id)
+
+curl -fsS "$api/transfers/$transfer_id" | jq .
+curl -fsS -X POST "$api/transfers/$transfer_id/reversals" \
+  -H "Idempotency-Key: $reversal_key" | jq .
+curl -fsS "$api/transfers/$transfer_id" | jq .
+curl -fsS "$api/accounts/$alice/statement?limit=2" | jq .
+```
+
+The reversal transfers `30.00` back to Alice and records a new operation. The original now has `reversedById` and the reversal has `reversalOfId`. Repeat the POST with the same key to replay its receipt. A new key for an already reversed transfer returns `422`. Reversals are full, apply only to transfers between customers, and require sufficient funds in the original recipient's account. Send the request without a body.
+
+Statement lines arrive asynchronously from Kafka. Once the projection catches up, Alice's statement contains `30.00`, `-30.00` and `100.00` in descending ledger sequence. To continue from a response whose `nextBefore` is 101, request `?limit=2&before=101` on the same account. A null `nextBefore` marks the end of the currently visible rows. Start again without `before` to refresh and see delayed lines. [API and ledger decisions](docs/adr/0035-transfer-lookup-statements-and-compensation.md)
 
 ## Verification and limits
 
 - Run `./mvnw verify` for the full build and tests. If Docker runs out of memory while several test contexts keep their own brokers alive, run `./mvnw verify -Dspring.test.context.cache.maxSize=1`. This trades extra startup time for lower memory use.
 - Use `./mvnw test -Dtest=ConcurrentTransfersInvariantTest -Dledger.invariant.operations=20000 -Dledger.invariant.seed=7` for the larger invariant workload.
 - Run `docker compose up -d --build` for the API and Grafana. Use Docker on a trusted local network and keep the demo data disposable. [Compose and dashboard walkthrough](docs/results.md#running-it-locally)
-- The API is a local prototype with no account-level authorization or public deployment. It models transfers and simulated deposits.
+- Any client that can reach the API can read or modify customer accounts. Keep the prototype on a trusted local network with disposable data.
 - Throughput depends on the workload and runner CPU. The contention and overload benchmarks ran on shared CI hardware without a Kafka broker. [Benchmark methods and limitations](docs/results.md#breaking-point)
 - The application, PostgreSQL and Kafka used a combined 1,600 MiB of container memory limits in the footprint experiment. [Footprint, startup and cost measurements](docs/results.md#footprint-and-cost)
 
@@ -117,5 +151,6 @@ Deposits and transfers require `Idempotency-Key`. Pass amounts as decimal string
 | 6 | Capacity measurement under an open workload |
 | 7 | Comparison of overload controls and selection of the concurrency limiter |
 | 8 | Verified walkthrough, OpenAPI contract and architecture diagrams |
+| 9 | Transfer lookup, cursor-paginated statements and full compensating reversals |
 
 Read the [results](docs/results.md), the [decision records](docs/adr/) or the [technical write-up](docs/writeup/2026-11-16-ledger-consistency-under-concurrency-and-failure.md) for the experiments and trade-offs.
