@@ -10,7 +10,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -63,8 +65,10 @@ class AccountIsolationApiTest {
                 post("/transfers/{id}/reversals", resource))) {
             mvc.perform(operation).andExpect(status().isUnauthorized());
         }
-        mvc.perform(get("/accounts/{id}", resource)
-                        .header(HttpHeaders.AUTHORIZATION, authorization(UUID.randomUUID().toString())))
+        byte[] unknownCredential = new byte[32];
+        new SecureRandom().nextBytes(unknownCredential);
+        mvc.perform(get("/accounts/{id}", resource).header(HttpHeaders.AUTHORIZATION,
+                        authorization(Base64.getUrlEncoder().withoutPadding().encodeToString(unknownCredential))))
                 .andExpect(status().isUnauthorized());
         mvc.perform(get("/openapi.yaml")).andExpect(status().isOk());
     }
@@ -100,6 +104,7 @@ class AccountIsolationApiTest {
         assertThat(!storedHash.equals(passwordHash(secondUser))).as("equal passwords receive different salts").isTrue();
 
         String authorization = authorization(session);
+        String fresh = value(login(credentials).andExpect(status().isOk()), "$.token");
         mvc.perform(post("/accounts").header(HttpHeaders.AUTHORIZATION, authorization))
                 .andExpect(status().isCreated());
         mvc.perform(delete("/sessions/current").header(HttpHeaders.AUTHORIZATION, authorization))
@@ -107,7 +112,8 @@ class AccountIsolationApiTest {
         mvc.perform(post("/accounts").header(HttpHeaders.AUTHORIZATION, authorization))
                 .andExpect(status().isUnauthorized());
 
-        String fresh = value(login(credentials).andExpect(status().isOk()), "$.token");
+        mvc.perform(post("/accounts").header(HttpHeaders.AUTHORIZATION, authorization(fresh)))
+                .andExpect(status().isCreated());
         jdbc.sql("update ledger_sessions set expires_at = now() - interval '5 minutes' where user_id = ?")
                 .param(UUID.fromString(user)).update();
         mvc.perform(post("/accounts").header(HttpHeaders.AUTHORIZATION, authorization(fresh)))
@@ -119,7 +125,13 @@ class AccountIsolationApiTest {
         TestIdentity alice = TestIdentity.create(mvc);
         TestIdentity bob = TestIdentity.create(mvc);
         TestIdentity outsider = TestIdentity.create(mvc);
-        UUID source = openAccount(alice);
+        UUID source = UUID.fromString(value(mvc.perform(post("/accounts").with(alice::authorize)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"ownerId":"%s"}
+                                """.formatted(bob.id())))
+                .andExpect(status().isCreated()), "$.id"));
+        assertThat(jdbc.sql("select owner_id from accounts where id = ?")
+                .param(source).query(UUID.class).single()).isEqualTo(alice.id());
         UUID destination = openAccount(bob);
         UUID ownerless = accounts.save(Account.openCustomer()).getId();
 
