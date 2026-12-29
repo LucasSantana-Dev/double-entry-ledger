@@ -4,14 +4,84 @@ info:
   version: '0.0.1'
   description: >
     Simulate BRL deposits, transfers and full reversals in a disposable local environment.
-    Use trusted local clients. The prototype has no account-level authorization.
+    Register and sign in with a disposable identity. Ledger operations require
+    a valid session and enforce account ownership.
 servers:
   - url: /
+security:
+  - sessionAuth: []
 paths:
+  /users:
+    post:
+      summary: Register a user
+      operationId: registerUser
+      security: []
+      requestBody:
+        $ref: '#/components/requestBodies/Credentials'
+      responses:
+        '201':
+          description: User registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/InvalidIdentityInput'
+        '409':
+          description: The username is already registered (/problems/username-in-use).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /sessions:
+    post:
+      summary: Sign in and create a one-hour bearer session
+      operationId: createSession
+      security: []
+      requestBody:
+        $ref: '#/components/requestBodies/Credentials'
+      responses:
+        '200':
+          description: A new session and its token. Keep the token private.
+          headers:
+            Cache-Control:
+              description: The response must not be stored.
+              schema:
+                type: string
+                example: 'no-cache, no-store, max-age=0, must-revalidate'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/InvalidIdentityInput'
+        '401':
+          description: Invalid username or password (/problems/invalid-credentials).
+          headers:
+            WWW-Authenticate:
+              $ref: '#/components/headers/AuthenticateBearer'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /sessions/current:
+    delete:
+      summary: Revoke the current session
+      operationId: revokeSession
+      responses:
+        '204':
+          description: Session revoked.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /accounts:
     post:
       summary: Open a customer account
       operationId: openAccount
+      description: The signed-in user becomes the owner of the account.
       responses:
         '201':
           description: The account was created with a zero balance.
@@ -28,9 +98,11 @@ paths:
                 id: 00000000-0000-4000-8000-000000000001
                 balance: '0.00'
                 createdAt: '2026-11-17T12:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   /accounts/{id}:
     get:
-      summary: Read a customer account and its balance
+      summary: Read your customer account and its balance
       operationId: getAccount
       parameters:
         - name: id
@@ -53,6 +125,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/AccountNotFound'
   /accounts/{id}/statement:
@@ -60,7 +134,7 @@ paths:
       summary: Read a page of account statement lines
       operationId: getStatement
       description: >
-        Reads the asynchronous Kafka projection in descending ledger sequence.
+        Reads your account's asynchronous Kafka projection in descending ledger sequence.
         Committed operations may take time to appear. Start again without before
         to refresh the statement and see delayed events.
       parameters:
@@ -103,13 +177,17 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/AccountNotFound'
   /deposits:
     post:
       summary: Credit a customer account with a simulated deposit
       operationId: deposit
-      description: The internal settlement account provides the other side of the deposit.
+      description: >
+        You must own the credited account. The internal settlement account provides
+        the other side of the simulated deposit.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -133,6 +211,8 @@ paths:
                 $ref: '#/components/schemas/Deposit'
         '400':
           $ref: '#/components/responses/BadWrite'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/AccountNotFound'
         '409':
@@ -140,7 +220,7 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          description: The key belongs to a different operation or payload, the amount is zero or the destination is the settlement account.
+          description: The key belongs to a different operation or payload, or the amount is zero.
           content:
             application/problem+json:
               schema:
@@ -151,6 +231,8 @@ paths:
     post:
       summary: Transfer funds between two customer accounts
       operationId: transfer
+      description: >
+        You must own the debited account. The credited account can belong to another user.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -175,6 +257,8 @@ paths:
                 $ref: '#/components/schemas/Transfer'
         '400':
           $ref: '#/components/responses/BadWrite'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/AccountNotFound'
         '409':
@@ -184,7 +268,7 @@ paths:
         '422':
           description: >
             Insufficient funds, a key bound to a different operation or payload,
-            a zero amount, identical account IDs or direct use of the settlement account.
+            a zero amount or identical account IDs.
           content:
             application/problem+json:
               schema:
@@ -196,7 +280,7 @@ paths:
       summary: Read a committed transfer, deposit or reversal
       operationId: getTransfer
       description: >
-        Reads directly from the ledger. Deposits use a null fromAccountId.
+        Visible to either participant. Reads directly from the ledger. Deposits use a null fromAccountId.
         A reversal identifies its original operation with reversalOfId.
         A reversed transfer identifies its compensation with reversedById.
       parameters:
@@ -223,6 +307,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/TransferNotFound'
   /transfers/{id}/reversals:
@@ -230,8 +316,9 @@ paths:
       summary: Reverse the full amount of a customer transfer
       operationId: reverseTransfer
       description: >
-        Send the request without a body. The original recipient must have enough
-        funds to return the full amount. The ledger records one compensating
+        Send the request without a body. Only the owner of the original recipient
+        account can reverse a transfer. That account must have enough funds to
+        return the full amount. The ledger records one compensating
         transfer per original and preserves both operations in history.
       parameters:
         - $ref: '#/components/parameters/ResourceId'
@@ -254,6 +341,8 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
           $ref: '#/components/responses/TransferNotFound'
         '409':
@@ -277,6 +366,18 @@ paths:
         '503':
           $ref: '#/components/responses/TemporarilyUnavailable'
 components:
+  securitySchemes:
+    sessionAuth:
+      type: http
+      scheme: bearer
+      description: Send the opaque token returned by POST /sessions.
+  requestBodies:
+    Credentials:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Credentials'
   parameters:
     ResourceId:
       name: id
@@ -291,7 +392,7 @@ components:
       required: true
       description: >
         Non-blank client-generated key. Use a fresh key for each deposit, transfer or reversal.
-        To retry the same operation, resend the original request with the same key.
+        The key is scoped to your user. Retry as the same user with the original request and key.
       schema:
         type: string
         minLength: 1
@@ -299,12 +400,37 @@ components:
         pattern: '\S'
       example: demo-operation-001
   headers:
+    AuthenticateBearer:
+      description: The endpoint expects the Bearer scheme.
+      schema:
+        type: string
+        enum: [Bearer]
     IdempotentReplayed:
       description: Only present on a replay, with the value true.
       schema:
         type: boolean
         enum: [true]
   responses:
+    InvalidIdentityInput:
+      description: Malformed JSON or missing or invalid credentials fields.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthorized:
+      description: Session credential missing, invalid, expired or revoked.
+      headers:
+        WWW-Authenticate:
+          $ref: '#/components/headers/AuthenticateBearer'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: /problems/authentication-required
+            title: Authentication required
+            status: 401
+            detail: Supply a valid credential in the Authorization header.
     BadWrite:
       description: Missing or invalid key, malformed body, missing fields, invalid UUID or incorrect amount format.
       content:
@@ -312,13 +438,13 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     AccountNotFound:
-      description: The requested account could not be found.
+      description: The account does not exist or is inaccessible to this operation.
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
     TransferNotFound:
-      description: The requested ledger operation could not be found.
+      description: The ledger operation does not exist or is inaccessible to this operation.
       content:
         application/problem+json:
           schema:
@@ -361,6 +487,41 @@ components:
             status: 503
             detail: Too many transfers in progress. Retry after the Retry-After delay.
   schemas:
+    Credentials:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{3,64}$'
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+          format: password
+          writeOnly: true
+    User:
+      type: object
+      required: [userId, username]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        username:
+          type: string
+    Session:
+      type: object
+      required: [userId, token, expiresAt]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        token:
+          type: string
+          description: Private opaque token returned at sign-in.
+        expiresAt:
+          type: string
+          format: date-time
     Amount:
       type: string
       pattern: '^[0-9]{1,10}\.[0-9]{2}$'
