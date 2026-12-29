@@ -2,7 +2,7 @@ package tech.lucassantana.ledger.idempotency;
 
 public class IdempotencyKeyInProgressException extends RuntimeException {
 
-    public IdempotencyKeyInProgressException(String key) {
-        super("a request with idempotency key '" + key + "' is still being processed; retry later");
+    public IdempotencyKeyInProgressException() {
+        super("a request with this idempotency key is still being processed. Retry later.");
     }
 }

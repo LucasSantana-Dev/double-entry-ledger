@@ -193,9 +193,9 @@ public class TransferService {
     private Optional<TransferOutcome> findReplay(String key, String fingerprint) {
         // One request per key at a time, and a committed key replays (ADR 0006).
         if (!keys.tryLock(key)) {
-            throw new IdempotencyKeyInProgressException(key);
+            throw new IdempotencyKeyInProgressException();
         }
-        return keys.findById(key).map(existing -> replay(key, existing, fingerprint));
+        return keys.findById(key).map(existing -> replay(existing, fingerprint));
     }
 
     private TransferOutcome recordMovement(String key, String fingerprint, Operation operation,
@@ -215,9 +215,9 @@ public class TransferService {
         return new TransferOutcome(transfer, false);
     }
 
-    private TransferOutcome replay(String key, IdempotencyKey existing, String fingerprint) {
+    private TransferOutcome replay(IdempotencyKey existing, String fingerprint) {
         if (!existing.matches(fingerprint)) {
-            throw new IdempotencyKeyReusedException(key);
+            throw new IdempotencyKeyReusedException();
         }
         Transfer original = transfers.findById(existing.getTransferId()).orElseThrow();
         return new TransferOutcome(original, true);

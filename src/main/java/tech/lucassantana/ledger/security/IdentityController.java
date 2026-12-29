@@ -36,7 +36,7 @@ class IdentityController {
     }
 
     @PostMapping("/users")
-    ResponseEntity<?> register(@RequestBody JsonNode body) {
+    ResponseEntity<?> register(@RequestBody IdentityInput body) {
         Credentials input = credentials(body);
         if (input == null) {
             return ResponseEntity.badRequest().body(invalidInput());
@@ -51,7 +51,7 @@ class IdentityController {
     }
 
     @PostMapping("/sessions")
-    ResponseEntity<?> login(@RequestBody JsonNode body) {
+    ResponseEntity<?> login(@RequestBody IdentityInput body) {
         Credentials input = credentials(body);
         if (input == null) {
             return ResponseEntity.badRequest().body(invalidInput());
@@ -81,10 +81,10 @@ class IdentityController {
         return invalidInput();
     }
 
-    private static Credentials credentials(JsonNode body) {
-        JsonNode username = body.path("username");
-        JsonNode password = body.path("password");
-        if (!username.isString() || !password.isString()) {
+    private static Credentials credentials(IdentityInput body) {
+        JsonNode username = body.username();
+        JsonNode password = body.password();
+        if (username == null || password == null || !username.isString() || !password.isString()) {
             return null;
         }
         String name = username.asString();
@@ -112,6 +112,14 @@ class IdentityController {
         @Override
         public String toString() {
             return "Credentials[username=" + username + "]";
+        }
+    }
+
+    record IdentityInput(JsonNode username, JsonNode password) {
+
+        @Override
+        public String toString() {
+            return "IdentityInput[redacted]";
         }
     }
 
