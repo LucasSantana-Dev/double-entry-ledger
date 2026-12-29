@@ -326,7 +326,6 @@ class BreakingPointBenchmark {
 
     /** Transfers as in phase 2 (ADR 0012): the hot account on one side with probability {@code hotShare}. */
     private static Supplier<HttpRequest.Builder> transfers(AppProcess app, List<String> ids, double hotShare) {
-        URI uri = URI.create(app.baseUrl + "/transfers");
         String hot = ids.getFirst();
         int n = ids.size();
         return () -> {
@@ -347,7 +346,7 @@ class BreakingPointBenchmark {
             int cents = random.nextInt(1, 101);
             String body = "{\"fromAccountId\":\"%s\",\"toAccountId\":\"%s\",\"amount\":\"%d.%02d\"}"
                     .formatted(from, to, cents / 100, cents % 100);
-            return HttpRequest.newBuilder(uri)
+            return app.request("/transfers")
                     .header("Content-Type", "application/json")
                     .header("Idempotency-Key", UUID.randomUUID().toString())
                     .POST(HttpRequest.BodyPublishers.ofString(body));
