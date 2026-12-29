@@ -1,6 +1,7 @@
 package tech.lucassantana.ledger.statement;
 
 import java.net.URI;
+import java.security.Principal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -13,7 +14,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import tech.lucassantana.ledger.account.Account;
 import tech.lucassantana.ledger.account.AccountNotFoundException;
 import tech.lucassantana.ledger.account.AccountRepository;
 import tech.lucassantana.ledger.money.Money;
@@ -33,16 +33,15 @@ class AccountStatementController {
     }
 
     @GetMapping("/accounts/{id}/statement")
-    StatementPage getStatement(@PathVariable UUID id,
+    StatementPage getStatement(@PathVariable UUID id, Principal caller,
             @RequestParam(name = "limit", required = false) String limitParam,
             @RequestParam(name = "before", required = false) String beforeParam) {
-        int limit = pageLimit(limitParam);
-        Long before = beforeSequence(beforeParam);
-
-        if (accounts.findById(id).filter(Account::isCustomer).isEmpty()) {
+        if (!accounts.existsByIdAndOwnerId(id, UUID.fromString(caller.getName()))) {
             throw new AccountNotFoundException(id);
         }
 
+        int limit = pageLimit(limitParam);
+        Long before = beforeSequence(beforeParam);
         String cursorPredicate = before == null ? "" : " and sequence < :before";
         var query = jdbc.sql("""
                         select transfer_id, sequence, amount_cents, occurred_at
