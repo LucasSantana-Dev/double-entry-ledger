@@ -211,7 +211,7 @@ public class TransferService {
         // The event, last (ADR 0016): its sequence is drawn after step 2 locked or read the
         //    accounts, so per account the sequence follows commit order.
         outbox.transferCommitted(
-                transfer.getId(), fromId, toId, amount.cents(), transfer.getCreatedAt());
+                transfer.getId(), fromId, toId, cents, transfer.getCreatedAt());
         return new TransferOutcome(transfer, false);
     }
 
