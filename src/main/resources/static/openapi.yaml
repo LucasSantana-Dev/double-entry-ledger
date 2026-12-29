@@ -2,7 +2,9 @@ openapi: 3.0.3
 info:
   title: Double-entry ledger
   version: '0.0.1'
-  description: Open customer accounts, simulate deposits and transfer BRL between accounts in a disposable local environment.
+  description: >
+    Simulate BRL deposits, transfers and full reversals in a disposable local environment.
+    Use trusted local clients. The prototype has no account-level authorization.
 servers:
   - url: /
 paths:
@@ -47,6 +49,56 @@ paths:
                 $ref: '#/components/schemas/Account'
         '400':
           description: Invalid account UUID.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          $ref: '#/components/responses/AccountNotFound'
+  /accounts/{id}/statement:
+    get:
+      summary: Read a page of account statement lines
+      operationId: getStatement
+      description: >
+        Reads the asynchronous Kafka projection in descending ledger sequence.
+        Committed operations may take time to appear. Start again without before
+        to refresh the statement and see delayed events.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - name: limit
+          in: query
+          description: Maximum number of lines in the page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: before
+          in: query
+          description: Exclusive sequence cursor from the previous page's nextBefore.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+          example: 103
+      responses:
+        '200':
+          description: Statement page. An account with no visible lines has an empty items array.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatementPage'
+              example:
+                items:
+                  - transferId: 00000000-0000-4000-8000-000000000004
+                    sequence: 102
+                    amount: '-30.00'
+                    occurredAt: '2026-11-17T12:00:02Z'
+                nextBefore: 102
+        '400':
+          description: >
+            Invalid account UUID, limit or cursor. Invalid query values, including
+            blank values, return /problems/invalid-pagination.
           content:
             application/problem+json:
               schema:
@@ -139,14 +191,106 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '503':
           $ref: '#/components/responses/TemporarilyUnavailable'
+  /transfers/{id}:
+    get:
+      summary: Read a committed transfer, deposit or reversal
+      operationId: getTransfer
+      description: >
+        Reads directly from the ledger. Deposits use a null fromAccountId.
+        A reversal identifies its original operation with reversalOfId.
+        A reversed transfer identifies its compensation with reversedById.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+      responses:
+        '200':
+          description: Committed operation and reversal links.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransferDetails'
+              example:
+                id: 00000000-0000-4000-8000-000000000004
+                type: TRANSFER
+                fromAccountId: 00000000-0000-4000-8000-000000000001
+                toAccountId: 00000000-0000-4000-8000-000000000002
+                amount: '30.00'
+                createdAt: '2026-11-17T12:00:02Z'
+                reversalOfId: null
+                reversedById: 00000000-0000-4000-8000-000000000005
+        '400':
+          description: Invalid operation UUID.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          $ref: '#/components/responses/TransferNotFound'
+  /transfers/{id}/reversals:
+    post:
+      summary: Reverse the full amount of a customer transfer
+      operationId: reverseTransfer
+      description: >
+        Send the request without a body. The original recipient must have enough
+        funds to return the full amount. The ledger records one compensating
+        transfer per original and preserves both operations in history.
+      parameters:
+        - $ref: '#/components/parameters/ResourceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Reversal committed or a previous success replayed.
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reversal'
+        '400':
+          description: >
+            Invalid original transfer UUID, missing or invalid idempotency key, or
+            a nonempty request body (/problems/unexpected-reversal-body).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          $ref: '#/components/responses/TransferNotFound'
+        '409':
+          description: >
+            Another request with this key is in progress.
+            Retry the same request with the same key after it finishes.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: >
+            The original is a deposit, a reversal or was already reversed under
+            another key, the original recipient has insufficient funds, or the key
+            belongs to a different operation. An already reversed transfer returns
+            /problems/transfer-already-reversed.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/TemporarilyUnavailable'
 components:
   parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     IdempotencyKey:
       name: Idempotency-Key
       in: header
       required: true
       description: >
-        Non-blank client-generated key. Use a fresh key for each deposit or transfer.
+        Non-blank client-generated key. Use a fresh key for each deposit, transfer or reversal.
         To retry the same operation, resend the original request with the same key.
       schema:
         type: string
@@ -173,6 +317,17 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    TransferNotFound:
+      description: The requested ledger operation could not be found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: /problems/transfer-not-found
+            title: transfer not found
+            status: 404
+            detail: The requested transfer does not exist.
     KeyInProgress:
       description: Another request is using this key. Retry the same operation with the same key after the first request finishes.
       content:
@@ -267,6 +422,82 @@ components:
         toAccountId: 00000000-0000-4000-8000-000000000002
         amount: '30.00'
         createdAt: '2026-11-17T12:00:02Z'
+    Reversal:
+      allOf:
+        - $ref: '#/components/schemas/Transfer'
+        - type: object
+          required: [reversalOfId]
+          properties:
+            reversalOfId:
+              type: string
+              format: uuid
+      example:
+        id: 00000000-0000-4000-8000-000000000005
+        fromAccountId: 00000000-0000-4000-8000-000000000002
+        toAccountId: 00000000-0000-4000-8000-000000000001
+        amount: '30.00'
+        createdAt: '2026-11-17T12:00:03Z'
+        reversalOfId: 00000000-0000-4000-8000-000000000004
+    TransferDetails:
+      allOf:
+        - $ref: '#/components/schemas/OperationReceipt'
+        - type: object
+          required: [type, fromAccountId, toAccountId, amount, reversalOfId, reversedById]
+          properties:
+            type:
+              type: string
+              enum: [TRANSFER, DEPOSIT, REVERSAL]
+            fromAccountId:
+              type: string
+              format: uuid
+              nullable: true
+            toAccountId:
+              type: string
+              format: uuid
+            amount:
+              $ref: '#/components/schemas/Amount'
+            reversalOfId:
+              type: string
+              format: uuid
+              nullable: true
+            reversedById:
+              type: string
+              format: uuid
+              nullable: true
+    StatementPage:
+      type: object
+      required: [items, nextBefore]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/StatementLine'
+        nextBefore:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+          description: Sequence of the last item when more lines exist, or null at the end.
+    StatementLine:
+      type: object
+      required: [transferId, sequence, amount, occurredAt]
+      properties:
+        transferId:
+          type: string
+          format: uuid
+        sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        amount:
+          type: string
+          pattern: '^-?[0-9]+\.[0-9]{2}$'
+          description: Signed BRL amount. Debits are negative and credits are positive.
+          example: '-30.00'
+        occurredAt:
+          type: string
+          format: date-time
     OperationReceipt:
       type: object
       required: [id, createdAt]

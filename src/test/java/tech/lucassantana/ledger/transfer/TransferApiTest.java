@@ -79,6 +79,12 @@ class TransferApiTest {
         assertThat(contract.<String>read("$.paths['/accounts/{id}'].get.operationId")).isEqualTo("getAccount");
         assertThat(contract.<String>read("$.paths['/deposits'].post.operationId")).isEqualTo("deposit");
         assertThat(contract.<String>read("$.paths['/transfers'].post.operationId")).isEqualTo("transfer");
+        assertThat(contract.<String>read("$.paths['/transfers/{id}'].get.operationId"))
+                .isEqualTo("getTransfer");
+        assertThat(contract.<String>read("$.paths['/accounts/{id}/statement'].get.operationId"))
+                .isEqualTo("getStatement");
+        assertThat(contract.<String>read("$.paths['/transfers/{id}/reversals'].post.operationId"))
+                .isEqualTo("reverseTransfer");
     }
 
     @Test
