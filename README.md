@@ -98,7 +98,8 @@ Deposits and transfers require `Idempotency-Key`. Pass amounts as decimal string
 
 ## Verification and limits
 
-- Run `./mvnw verify` for the full build and tests. Use `./mvnw test -Dtest=ConcurrentTransfersInvariantTest -Dledger.invariant.operations=20000 -Dledger.invariant.seed=7` for the larger invariant workload.
+- Run `./mvnw verify` for the full build and tests. If Docker runs out of memory while several test contexts keep their own brokers alive, run `./mvnw verify -Dspring.test.context.cache.maxSize=1`. This trades extra startup time for lower memory use.
+- Use `./mvnw test -Dtest=ConcurrentTransfersInvariantTest -Dledger.invariant.operations=20000 -Dledger.invariant.seed=7` for the larger invariant workload.
 - Run `docker compose up -d --build` for the API and Grafana. Use Docker on a trusted local network and keep the demo data disposable. [Compose and dashboard walkthrough](docs/results.md#running-it-locally)
 - The API is a local prototype with no account-level authorization or public deployment. It models transfers and simulated deposits.
 - Throughput depends on the workload and runner CPU. The contention and overload benchmarks ran on shared CI hardware without a Kafka broker. [Benchmark methods and limitations](docs/results.md#breaking-point)
