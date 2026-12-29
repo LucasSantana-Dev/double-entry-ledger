@@ -28,6 +28,7 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.header.Header;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -136,6 +137,14 @@ class TracingTest {
     private PostgreSQLContainer postgres;
     @Value("${ledger.outbox.topic}")
     private String topic;
+
+    private RestClient app;
+
+    @BeforeEach
+    void authenticate() {
+        RestClient server = RestClient.create("http://localhost:" + port);
+        app = TestIdentity.create(server).authenticate(server);
+    }
 
     @Test
     void oneTransferIsOneTraceFromTheRequestToTheStatementLine() {
@@ -254,12 +263,12 @@ class TracingTest {
     }
 
     private UUID openAccount() {
-        String body = http().post().uri("/accounts").retrieve().body(String.class);
+        String body = app.post().uri("/accounts").retrieve().body(String.class);
         return UUID.fromString(JsonPath.read(body, "$.id"));
     }
 
     private void deposit(UUID account, String amount) {
-        http().post().uri("/deposits")
+        app.post().uri("/deposits")
                 .header("Idempotency-Key", UUID.randomUUID().toString())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body("""
@@ -268,7 +277,7 @@ class TracingTest {
     }
 
     private UUID transfer(UUID from, UUID to, String amount, Optional<String> traceparent) {
-        String body = http().post().uri("/transfers")
+        String body = app.post().uri("/transfers")
                 .header("Idempotency-Key", UUID.randomUUID().toString())
                 .headers(h -> traceparent.ifPresent(value -> h.set("traceparent", value)))
                 .contentType(MediaType.APPLICATION_JSON)
@@ -276,10 +285,6 @@ class TracingTest {
                         {"fromAccountId": "%s", "toAccountId": "%s", "amount": "%s"}""".formatted(from, to, amount))
                 .retrieve().body(String.class);
         return UUID.fromString(JsonPath.read(body, "$.id"));
-    }
-
-    private RestClient http() {
-        return RestClient.create("http://localhost:" + port);
     }
 
     private String storedTraceparent(UUID transfer) {

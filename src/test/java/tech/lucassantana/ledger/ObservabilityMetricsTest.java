@@ -25,7 +25,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.kafka.KafkaContainer;
@@ -116,10 +115,11 @@ class ObservabilityMetricsTest {
      */
     private static void hotAccount(WebApplicationContext context, TransferService service,
             AccountRepository accounts, MeterRegistry meters, String strategy) throws Exception {
-        MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
-        UUID hot = openWith(service, accounts, 1_000_000_00);
-        List<UUID> targets = List.of(openWith(service, accounts, 0), openWith(service, accounts, 0),
-                openWith(service, accounts, 0), openWith(service, accounts, 0));
+        MockMvc mvc = TestIdentity.mvc(context);
+        TestIdentity identity = TestIdentity.create(mvc);
+        UUID hot = openWith(service, accounts, 1_000_000_00, identity);
+        List<UUID> targets = List.of(openWith(service, accounts, 0, identity), openWith(service, accounts, 0, identity),
+                openWith(service, accounts, 0, identity), openWith(service, accounts, 0, identity));
         Counter retries = meters.get("ledger.transfer.retries")
                 .tags("strategy", strategy, "operation", "transfer").counter();
         Counter unavailable = meters.get("ledger.transfer.unavailable")
@@ -131,7 +131,7 @@ class ObservabilityMetricsTest {
         try (ExecutorService clients = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 0; i < 400; i++) {
                 UUID target = targets.get(i % targets.size());
-                responses.add(clients.submit(() -> mvc.perform(post("/transfers")
+                responses.add(clients.submit(() -> mvc.perform(post("/transfers").with(identity::authorize)
                                 .header("Idempotency-Key", UUID.randomUUID().toString())
                                 .contentType(MediaType.APPLICATION_JSON)
                                 .content("""
@@ -162,7 +162,13 @@ class ObservabilityMetricsTest {
     }
 
     private static UUID openWith(TransferService service, AccountRepository accounts, long cents) {
-        UUID id = accounts.save(Account.openCustomer()).getId();
+        return openWith(service, accounts, cents, null);
+    }
+
+    private static UUID openWith(TransferService service, AccountRepository accounts, long cents,
+            TestIdentity identity) {
+        Account account = identity == null ? Account.openCustomer() : Account.openCustomer(identity.id());
+        UUID id = accounts.save(account).getId();
         if (cents > 0) {
             service.deposit(UUID.randomUUID().toString(), id, new Money(cents));
         }

@@ -25,9 +25,9 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.context.WebApplicationContext;
+import tech.lucassantana.ledger.TestIdentity;
 import tech.lucassantana.ledger.TestcontainersConfiguration;
 import tech.lucassantana.ledger.account.Account;
 import tech.lucassantana.ledger.idempotency.IdempotencyKeyRepository;
@@ -52,10 +52,12 @@ class TransferApiTest {
     ConcurrencyStrategy strategy;
 
     MockMvc mvc;
+    private TestIdentity identity;
 
     @BeforeEach
-    void setUp() {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+    void setUp() throws Exception {
+        mvc = TestIdentity.mvc(context);
+        identity = TestIdentity.create(mvc);
     }
 
     @Test
@@ -143,7 +145,7 @@ class TransferApiTest {
 
         // Another request holds the key: its transaction took the advisory lock and has not finished.
         CompletableFuture<Void> running = CompletableFuture.runAsync(() -> transaction.executeWithoutResult(status -> {
-            assertThat(keys.tryLock(key)).isTrue();
+            assertThat(keys.tryLock(identity.scopedKey(key))).isTrue();
             held.countDown();
             await(release);
         }));
@@ -187,9 +189,10 @@ class TransferApiTest {
         UUID alice = openAccount();
 
         transfer(Account.SETTLEMENT_ID, alice, "1.00", newKey())
-                .andExpect(status().is(422))
-                .andExpect(jsonPath("$.type").value("/problems/invalid-transfer"));
-        mvc.perform(get("/accounts/{id}", Account.SETTLEMENT_ID)).andExpect(status().isNotFound());
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.type").value("/problems/account-not-found"));
+        mvc.perform(get("/accounts/{id}", Account.SETTLEMENT_ID).with(identity::authorize))
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -210,7 +213,7 @@ class TransferApiTest {
 
     @Test
     void missingIdempotencyKeyIs400() throws Exception {
-        mvc.perform(post("/transfers")
+        mvc.perform(post("/transfers").with(identity::authorize)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(openAccount(), openAccount(), "1.00")))
                 .andExpect(status().isBadRequest());
@@ -230,7 +233,7 @@ class TransferApiTest {
     }
 
     private UUID openAccount() throws Exception {
-        String body = mvc.perform(post("/accounts"))
+        String body = mvc.perform(post("/accounts").with(identity::authorize))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.balance").value("0.00"))
                 .andReturn().getResponse().getContentAsString();
@@ -244,14 +247,14 @@ class TransferApiTest {
     }
 
     private ResultActions transfer(UUID from, UUID to, String amount, String key) throws Exception {
-        return mvc.perform(post("/transfers")
+        return mvc.perform(post("/transfers").with(identity::authorize)
                 .header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body(from, to, amount)));
     }
 
     private ResultActions deposit(UUID account, String amount, String key) throws Exception {
-        return mvc.perform(post("/deposits")
+        return mvc.perform(post("/deposits").with(identity::authorize)
                 .header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
@@ -259,7 +262,7 @@ class TransferApiTest {
     }
 
     private void assertBalance(UUID account, String expected) throws Exception {
-        mvc.perform(get("/accounts/{id}", account))
+        mvc.perform(get("/accounts/{id}", account).with(identity::authorize))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.balance").value(expected));
     }

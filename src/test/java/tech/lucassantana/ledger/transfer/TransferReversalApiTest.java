@@ -23,8 +23,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import tech.lucassantana.ledger.TestIdentity;
 import tech.lucassantana.ledger.TestcontainersConfiguration;
 import tech.lucassantana.ledger.money.Money;
 
@@ -42,10 +42,12 @@ class TransferReversalApiTest {
     private TransferService service;
 
     private MockMvc mvc;
+    private TestIdentity identity;
 
     @BeforeEach
-    void setUp() {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+    void setUp() throws Exception {
+        mvc = TestIdentity.mvc(context);
+        identity = TestIdentity.create(mvc);
     }
 
     @Test
@@ -101,7 +103,8 @@ class TransferReversalApiTest {
         assertThat(balance(sender)).isEqualTo(70_00);
         assertThat(balance(recipient)).isZero();
         assertThat(compensations(original)).isZero();
-        assertThat(number("select count(*) from idempotency_keys where idempotency_key = ?", reversalKey)).isZero();
+        assertThat(number("select count(*) from idempotency_keys where idempotency_key = ?",
+                identity.scopedKey(reversalKey))).isZero();
 
         transfer(third, recipient, 30_00);
         reverse(original, reversalKey).andExpect(status().isCreated())
@@ -121,7 +124,8 @@ class TransferReversalApiTest {
                 .andExpect(jsonPath("$.type").value("/problems/transfer-not-found"));
         reverse(deposit, key()).andExpect(status().is(422))
                 .andExpect(jsonPath("$.type").value("/problems/invalid-transfer"));
-        mvc.perform(post("/transfers/{id}/reversals", original).header("Idempotency-Key", key())
+        mvc.perform(post("/transfers/{id}/reversals", original)
+                        .with(identity::authorize).header("Idempotency-Key", key())
                         .contentType(MediaType.APPLICATION_JSON).content("""
                                 {"amount":"10.00"}
                                 """))
@@ -165,7 +169,7 @@ class TransferReversalApiTest {
         assertThat(balance(sender)).isEqualTo(100_00);
         assertThat(balance(recipient)).isEqualTo(100_00);
         assertThat(jdbc.sql("select count(*) from idempotency_keys where idempotency_key in (?, ?)")
-                .params(firstKey, secondKey).query(Long.class).single()).isEqualTo(1);
+                .params(identity.scopedKey(firstKey), identity.scopedKey(secondKey)).query(Long.class).single()).isEqualTo(1);
     }
 
     private MockHttpServletResponse concurrentReversal(UUID id, String key, CountDownLatch ready, CountDownLatch start)
@@ -176,11 +180,12 @@ class TransferReversalApiTest {
     }
 
     private ResultActions reverse(UUID id, String key) throws Exception {
-        return mvc.perform(post("/transfers/{id}/reversals", id).header("Idempotency-Key", key));
+        return mvc.perform(post("/transfers/{id}/reversals", id)
+                .with(identity::authorize).header("Idempotency-Key", key));
     }
 
     private UUID openAccount() throws Exception {
-        return id(mvc.perform(post("/accounts")).andExpect(status().isCreated()));
+        return id(mvc.perform(post("/accounts").with(identity::authorize)).andExpect(status().isCreated()));
     }
 
     private static UUID id(ResultActions result) throws Exception {
