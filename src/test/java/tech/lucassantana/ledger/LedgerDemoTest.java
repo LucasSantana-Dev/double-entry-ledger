@@ -48,13 +48,15 @@ class LedgerDemoTest {
                     """.formatted(accountA, accountB);
             HttpRequest transfer = write("/transfers", UUID.randomUUID(), transferBody);
             HttpResponse<String> first = send(http, transfer, 201);
-            assertThat(JsonPath.<String>read(first.body(), "$.amount")).isEqualTo("30.00");
+            UUID transferId = UUID.fromString(JsonPath.read(first.body(), "$.id"));
+            assertTransfer(first.body(), accountA, accountB, "30.00");
             assertThat(first.headers().firstValue("Idempotent-Replayed")).isEmpty();
             System.out.println("Transferred 30.00 from account A to account B.");
 
             HttpResponse<String> replay = send(http, transfer, 201);
             assertThat(replay.headers().firstValue("Idempotent-Replayed")).contains("true");
-            assertThat(replay.body()).isEqualTo(first.body());
+            assertThat(JsonPath.<String>read(replay.body(), "$.id")).isEqualTo(transferId.toString());
+            assertTransfer(replay.body(), accountA, accountB, "30.00");
             System.out.println("Replayed the same transfer (Idempotent-Replayed: true).");
 
             HttpResponse<String> declined = send(http, write("/transfers", UUID.randomUUID(), """
@@ -68,6 +70,12 @@ class LedgerDemoTest {
             assertBalance(http, accountB, "30.00");
             System.out.println("Final balances: account A 70.00, account B 30.00.");
         }
+    }
+
+    private static void assertTransfer(String body, UUID from, UUID to, String amount) {
+        assertThat(JsonPath.<String>read(body, "$.fromAccountId")).isEqualTo(from.toString());
+        assertThat(JsonPath.<String>read(body, "$.toAccountId")).isEqualTo(to.toString());
+        assertThat(JsonPath.<String>read(body, "$.amount")).isEqualTo(amount);
     }
 
     private UUID openAccount(HttpClient http) throws IOException, InterruptedException {
