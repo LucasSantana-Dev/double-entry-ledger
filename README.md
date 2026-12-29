@@ -1,72 +1,112 @@
-# double-entry-ledger
+# Double-entry ledger
 
 [![CI](https://github.com/LucasSantana-Dev/double-entry-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/LucasSantana-Dev/double-entry-ledger/actions/workflows/ci.yml)
 
-A money transfer service that never creates, loses or duplicates money, even with thousands of concurrent requests and clients retrying the same call. Every claim below comes from a test or a CI run in this repo, against real PostgreSQL, Kafka and Kubernetes in containers.
+A Java money transfer service that records each movement as two equal and opposite entries. It uses PostgreSQL transactions to prevent concurrent spending from overdrawing an account, and idempotency keys to keep client retries from moving money twice.
 
-1. **Consistency under concurrency.** 0 invariant violations in 21,975 concurrent submissions, 10% of them sent twice with the same idempotency key. Seven invariants are checked straight in the database ([details](docs/results.md#what-the-tests-prove)).
-2. **Throughput under contention.** Four concurrency strategies benchmarked. The default, a conditional `UPDATE`, creates 983 transfers/s with 90% of them hitting one account, against 228 for the serializable strategy, and never answers 503 ([benchmark](docs/results.md#benchmark-results)).
-3. **Exactly once through failures.** Every transfer becomes one Kafka event and one set of statement lines, through a paused broker, a cut database connection, a consumer crash and duplicate deliveries ([events](docs/results.md#events)).
-4. **Observability and deployment.** One trace follows a transfer from the HTTP request through the outbox to the consumer, ledger metrics feed a Grafana dashboard, and CI deploys the service to a kind cluster ([observability](docs/results.md#observability-and-deployment)).
-5. **Footprint and cost.** The whole stack (application, PostgreSQL, Kafka) runs under 1,600 MiB of memory limits, the application starts 40% faster from a JVM AOT cache (2.9 s against 4.7 s), and a cost map prices it on small cloud machines; nothing is deployed publicly ([footprint and cost](docs/results.md#footprint-and-cost)).
-6. **Breaking point.** Under an open model with a 500 ms p99 SLO, the service holds 1,200 to 1,500 transfers/s without a hot account, depending on the runner's CPU, and about 600/s with 90% on one account, with the ledger checks passing after every step. Past that it used to collapse to a tenth of its capacity; a concurrency limiter now answers the excess with fast `503`s and keeps creating transfers at capacity, p99 under 150 ms ([breaking point](docs/results.md#breaking-point)).
+Java 25, Spring Boot 4.1, PostgreSQL 18, Kafka, Testcontainers, OpenTelemetry and Grafana.
 
-![One transfer in Grafana Tempo: the HTTP server span, its SQL, the outbox relay span, the Kafka send and the statement consumer in one trace](docs/images/phase-4-trace.png)
+## Run the demo
 
-Java 25 · Spring Boot 4.1 · Spring Data JPA · PostgreSQL 18 · Kafka · Flyway · Testcontainers · Toxiproxy · virtual threads · OpenTelemetry · Grafana · Docker · Kubernetes (kind)
-
-Each design choice has an ADR in [docs/adr](docs/adr) with the options and the evidence; the [decision table](docs/results.md#design-decisions) lists them. A longer account of phases 1 to 4: [article draft](docs/writeup/2026-11-16-ledger-consistency-under-concurrency-and-failure.md).
-
-## API
-
-Amounts use the API Pix format, `"500.00"`. Every write needs an `Idempotency-Key` header. Errors are RFC 9457 problem details.
+With JDK 25 and Docker running, execute this command from the repository root.
 
 ```bash
-curl -s -X POST localhost:8080/accounts
-curl -s -X POST localhost:8080/deposits -H 'Idempotency-Key: 7f9c...' -H 'Content-Type: application/json' \
-  -d '{"accountId":"<id>","amount":"100.00"}'
-curl -s -X POST localhost:8080/transfers -H 'Idempotency-Key: 1a2b...' -H 'Content-Type: application/json' \
-  -d '{"fromAccountId":"<a>","toAccountId":"<b>","amount":"30.00"}'
-curl -s localhost:8080/accounts/<id>
+./mvnw -Dtest=LedgerDemoTest test
 ```
 
-| Status | When |
+The walkthrough starts the HTTP service with disposable PostgreSQL and Kafka containers and verifies the response and balance at each step.
+
+```text
+Opened two accounts with 0.00 each.
+Deposited 100.00 into account A.
+Transferred 30.00 from account A to account B.
+Replayed the same transfer (Idempotent-Replayed: true).
+Rejected overspending (HTTP 422).
+Final balances: account A 70.00, account B 30.00.
+```
+
+## Measured results
+
+| Scenario | Observed result |
 |---|---|
-| 201 | Created. A retry of a committed key returns the same body plus `Idempotent-Replayed: true` |
-| 400 | Amount outside the Pix pattern, missing or invalid key, malformed body |
-| 404 | Unknown account |
-| 409 | Same key while the first request is still running: retry later |
-| 422 | Insufficient funds, same key with a different payload, invalid transfer |
-| 503 | Transfer kept conflicting with concurrent ones after 5 attempts; nothing was written, retry with the same key after `Retry-After` ([ADR 0010](docs/adr/0010-four-concurrency-strategies-and-bounded-retry.md)) |
+| Seeded concurrent workload with duplicate submissions | 21,975 submissions across 20,000 keys, with zero violations of the seven checked ledger invariants. [Invariant test results](docs/results.md#what-the-tests-prove) |
+| Closed workload with 256 clients and 90% of transfers touching one account | The default conditional update created 983 transfers/s versus 228/s for serializable transactions, with zero HTTP 503 responses for the conditional update in this benchmark. [Strategy comparison](docs/results.md#benchmark-results) |
+| Open workload jumping to 1,500 requests/s without a hot account | Across five paired CI runners, p99 was 116 to 145 ms with a concurrency limiter versus 1,027 to 1,163 ms with a pool timeout. The limiter rejected excess requests with HTTP 503 and `Retry-After`. [Admission control experiment](docs/adr/0033-admission-control-limiter.md) |
+| Broker outage, interrupted publish bookkeeping, consumer crash and duplicate delivery | Each committed movement produced one outbox row. Kafka delivery was at least once, and the idempotent consumer applied each event once to the statement. Reconciliation found zero differences after recovery. [Fault-injection results](docs/results.md#events) |
 
-## Running
+The default conditional update checks available funds in the same SQL statement that debits the account. The limiter bounds time spent waiting for a write slot. It preserves throughput during overload at the cost of rejecting some requests near capacity. [Design decisions](docs/results.md#design-decisions)
 
-`./mvnw` needs JDK 25 and Docker; `docker compose` needs only Docker. Outside tests, the application expects PostgreSQL and a Kafka broker (`SPRING_KAFKA_BOOTSTRAP_SERVERS`).
+## Architecture
 
-```bash
-./mvnw verify                  # build and all tests
-./mvnw spring-boot:test-run    # API on :8080 with throwaway PostgreSQL and Kafka containers
-docker compose up -d --build   # API on :8080 plus Grafana on :3000, see docs/results.md
+```mermaid
+flowchart LR
+    client[HTTP client] --> api[Spring Boot API]
+    api -->|One write transaction| db[("PostgreSQL ledger and outbox")]
+    db -->|Read pending events| relay[Outbox relay]
+    relay --> kafka[Kafka]
+    kafka --> consumer[Statement consumer]
+    consumer -->|Deduplicate and apply| statement[("PostgreSQL statement projection")]
+    db --> reconcile[Reconciliation]
+    statement --> reconcile
 ```
 
-Bigger or different invariant runs:
+The ledger and statement projection use separate tables in the same PostgreSQL database. The outbox relay can send an event twice if it crashes after publishing and before recording success. The consumer stores the event ID and applies the statement lines in the same transaction. [Event design](docs/results.md#events)
 
-```bash
-./mvnw test -Dtest=ConcurrentTransfersInvariantTest -Dledger.invariant.operations=20000 -Dledger.invariant.seed=7
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as Transfer API
+    participant D as PostgreSQL
+    C->>A: POST /transfers with key K
+    A->>D: Reserve K, debit and credit, append entries and outbox
+    D-->>A: Commit original transfer
+    A-->>C: 201 Created
+    C->>A: Repeat same request with key K
+    A->>D: Look up the committed transfer for K
+    D-->>A: Original transfer
+    A-->>C: 201 Created with Idempotent-Replayed true
 ```
 
-Load benchmark (Docker; one cell, short windows):
+One Grafana Tempo trace follows an HTTP transfer through SQL, outbox publication and statement processing. [Traces, metrics and kind deployment](docs/results.md#observability-and-deployment)
+
+![Grafana Tempo trace spanning the HTTP request, SQL, outbox relay, Kafka send and statement consumer](docs/images/phase-4-trace.png)
+
+## Explore the API locally
 
 ```bash
-./mvnw -Pbenchmark verify -Dledger.bench.cells=strategy-pessimistic-hot30 -Dledger.bench.warmup=PT5S -Dledger.bench.measure=PT10S
+./mvnw spring-boot:test-run
 ```
+
+The API listens on port 8080 with disposable PostgreSQL and Kafka containers. The [OpenAPI contract](src/main/resources/static/openapi.yaml) covers all four operations and is served at [localhost:8080/openapi.yaml](http://localhost:8080/openapi.yaml). Open the YAML in a local Swagger UI to browse the operations, schemas and examples.
+
+| Operation | Purpose |
+|---|---|
+| `POST /accounts` | Open a customer account |
+| `GET /accounts/{id}` | Read an account and its current balance |
+| `POST /deposits` | Credit a customer account from the internal settlement account |
+| `POST /transfers` | Move funds between customer accounts |
+
+Deposits and transfers require `Idempotency-Key`. Pass amounts as decimal strings such as `"100.00"`. For a timeout or an in-progress `409`, retry with the same key and payload. For `503`, wait for the `Retry-After` interval first. A `422` can report insufficient funds, an invalid transfer or a key reused with a different payload.
+
+## Verification and limits
+
+- Run `./mvnw verify` for the full build and tests. Use `./mvnw test -Dtest=ConcurrentTransfersInvariantTest -Dledger.invariant.operations=20000 -Dledger.invariant.seed=7` for the larger invariant workload.
+- Run `docker compose up -d --build` for the API and Grafana. Use Docker on a trusted local network and keep the demo data disposable. [Compose and dashboard walkthrough](docs/results.md#running-it-locally)
+- The API is a local prototype with no account-level authorization or public deployment. It models transfers and simulated deposits.
+- Throughput depends on the workload and runner CPU. The contention and overload benchmarks ran on shared CI hardware without a Kafka broker. [Benchmark methods and limitations](docs/results.md#breaking-point)
+- The application, PostgreSQL and Kafka used a combined 1,600 MiB of container memory limits in the footprint experiment. [Footprint, startup and cost measurements](docs/results.md#footprint-and-cost)
 
 ## Roadmap
 
-| Phase | Scope | Status |
-|---|---|---|
-| 1 | Accounts, deposits, transfers, idempotency, invariant test | done |
-| 2 | Benchmark four locking strategies and virtual vs platform threads under load | done |
-| 3 | Transactional outbox to Kafka, idempotent consumer, reconciliation, fault injection | done |
-| 4 | Traces and metrics, deployment, results write-up | done |
-| 5 | Footprint and startup measured and cut, throughput on 2 vCPU, cost map | done |
+| Phase | Delivered |
+|---|---|
+| 1 | Double-entry transfers, idempotency and invariant tests |
+| 2 | Four concurrency strategies and virtual thread benchmarks |
+| 3 | Transactional outbox, idempotent statements, reconciliation and fault injection |
+| 4 | Traces, metrics and Kubernetes verification in CI |
+| 5 | Container memory, startup and cost measurements |
+| 6 | Capacity measurement under an open workload |
+| 7 | Comparison of overload controls and selection of the concurrency limiter |
+| 8 | Verified walkthrough, OpenAPI contract and architecture diagrams |
+
+Read the [results](docs/results.md), the [decision records](docs/adr/) or the [technical write-up](docs/writeup/2026-11-16-ledger-consistency-under-concurrency-and-failure.md) for the experiments and trade-offs.
