@@ -16,8 +16,10 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.YamlMapFactoryBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -60,6 +62,23 @@ class TransferApiTest {
     void defaultStrategyIsConditionalUpdate() {
         // No ledger.concurrency.strategy here, so this is what a deployment gets (ADR 0020).
         assertThat(strategy).isInstanceOf(ConditionalUpdateStrategy.class);
+    }
+
+    @Test
+    void servesOpenApiContract() throws Exception {
+        byte[] body = mvc.perform(get("/openapi.yaml"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+
+        YamlMapFactoryBean yaml = new YamlMapFactoryBean();
+        yaml.setResources(new ByteArrayResource(body));
+        var contract = JsonPath.parse(yaml.getObject());
+        assertThat(contract.<String>read("$.openapi")).isEqualTo("3.0.3");
+        assertThat(contract.<String>read("$.servers[0].url")).isEqualTo("/");
+        assertThat(contract.<String>read("$.paths['/accounts'].post.operationId")).isEqualTo("openAccount");
+        assertThat(contract.<String>read("$.paths['/accounts/{id}'].get.operationId")).isEqualTo("getAccount");
+        assertThat(contract.<String>read("$.paths['/deposits'].post.operationId")).isEqualTo("deposit");
+        assertThat(contract.<String>read("$.paths['/transfers'].post.operationId")).isEqualTo("transfer");
     }
 
     @Test

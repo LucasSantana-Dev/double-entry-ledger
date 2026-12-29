@@ -8,6 +8,7 @@ import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -109,16 +110,16 @@ class ReconciliationTest {
         UUID corrupted = transfers.get(1);
         jdbc.sql("update statement.statement_lines set amount_cents = 200 where transfer_id = ? and amount_cents > 0")
                 .param(corrupted).update();
-        // A line for a transfer the ledger never had.
+        // A line for a transfer the ledger never had, timestamped before the JVM's cutoff.
+        Instant tampered = Instant.now();
         UUID phantom = UUID.randomUUID();
         jdbc.sql("""
                         insert into statement.statement_lines
                             (account_id, transfer_id, event_id, sequence, amount_cents, occurred_at)
-                        values (?, ?, ?, 0, 500, now())
+                        values (?, ?, ?, 0, 500, ?)
                         """)
-                .params(b, phantom, UUID.randomUUID()).update();
+                .params(b, phantom, UUID.randomUUID(), tampered.minusMillis(1).atOffset(ZoneOffset.UTC)).update();
 
-        Instant tampered = Instant.now();
         ReconciliationReport report = reconciliation.reconcileAll(tampered);
 
         assertThat(report.isClean()).isFalse();
