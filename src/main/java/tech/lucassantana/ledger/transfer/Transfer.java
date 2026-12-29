@@ -38,10 +38,6 @@ public class Transfer {
         // for JPA
     }
 
-    Transfer(UUID fromAccountId, UUID toAccountId, long amountCents) {
-        this(fromAccountId, toAccountId, amountCents, null);
-    }
-
     Transfer(UUID fromAccountId, UUID toAccountId, long amountCents, UUID reversalOfId) {
         this.reversalOfId = reversalOfId;
         this.fromAccountId = fromAccountId;
