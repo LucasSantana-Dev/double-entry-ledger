@@ -40,8 +40,8 @@ public final class TestIdentity {
 
     public static TestIdentity create(RestClient app) {
         String credentials = credentials();
-        post(app, "/users", credentials, 201);
-        return new TestIdentity(post(app, "/sessions", credentials, 200));
+        livePost(app, "/users", credentials, 201);
+        return new TestIdentity(livePost(app, "/sessions", credentials, 200));
     }
 
     public UUID id() {
@@ -78,7 +78,7 @@ public final class TestIdentity {
         return response.getContentAsString();
     }
 
-    private static String post(RestClient app, String path, String credentials, int expectedStatus) {
+    private static String livePost(RestClient app, String path, String credentials, int expectedStatus) {
         return app.post().uri(path).contentType(MediaType.APPLICATION_JSON).body(credentials)
                 .exchange((request, response) -> {
                     assertThat(response.getStatusCode().value()).as("%s status", path).isEqualTo(expectedStatus);
