@@ -11,10 +11,10 @@ Java 25, Spring Boot 4.1, PostgreSQL 18, Kafka, Testcontainers, OpenTelemetry an
 With JDK 25 and Docker running, execute this command from the repository root.
 
 ```bash
-./mvnw -Dtest=LedgerDemoTest test
+./mvnw -q -Dtest=LedgerDemoTest test
 ```
 
-The walkthrough starts the HTTP service with disposable PostgreSQL and Kafka containers and verifies the response and balance at each step.
+The walkthrough starts the HTTP service with disposable PostgreSQL and Kafka containers. It checks each response and verifies the final balances. [Walkthrough decision](docs/adr/0034-portfolio-walkthrough.md)
 
 ```text
 Opened two accounts with 0.00 each.
@@ -23,6 +23,14 @@ Transferred 30.00 from account A to account B.
 Replayed the same transfer (Idempotent-Replayed: true).
 Rejected overspending (HTTP 422).
 Final balances: account A 70.00, account B 30.00.
+```
+
+If Testcontainers cannot find Docker with the Colima context, pass its socket explicitly for this run.
+
+```bash
+DOCKER_HOST="$(docker context inspect colima --format '{{.Endpoints.docker.Host}}')" \
+TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock \
+./mvnw -q -Dtest=LedgerDemoTest test
 ```
 
 ## Measured results
