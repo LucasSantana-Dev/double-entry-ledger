@@ -63,12 +63,12 @@
       </article>
       <article class="stat">
         <div class="stat-title"><span class="stat-icon green"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg></span><h2>Simulated throughput</h2></div>
-        <p class="stat-value"><span id="throughput">…</span> <span class="unit">tx/s</span></p>
+        <p class="stat-value"><span id="throughput" class="metric-placeholder">Not run</span> <span id="throughput-unit" class="unit" hidden>tx/s</span></p>
         <p class="stat-detail">Last burst in browser</p>
       </article>
       <article class="stat">
         <div class="stat-title"><span class="stat-icon amber"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg></span><h2>Simulated p95 latency</h2></div>
-        <p class="stat-value"><span id="p95">…</span> <span class="unit">ms</span></p>
+        <p class="stat-value"><span id="p95" class="metric-placeholder">Not run</span> <span id="p95-unit" class="unit" hidden>ms</span></p>
         <p class="stat-detail">Includes simulated queue time</p>
       </article>
     </section>
@@ -124,11 +124,11 @@
           <button class="button outline compact" id="open-transfer" type="button"><svg class="icon" aria-hidden="true"><use href="#i-transfer"></use></svg> New transfer</button>
         </div>
         <div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable transfer journal">
-          <table>
-            <thead>
-              <tr><th scope="col">Transfer</th><th scope="col">Route</th><th scope="col">Amount</th><th scope="col">Event</th></tr>
+          <table role="table">
+            <thead role="rowgroup">
+              <tr role="row"><th scope="col" role="columnheader">Transfer</th><th scope="col" role="columnheader">Route</th><th scope="col" role="columnheader">Amount</th><th scope="col" role="columnheader">Event</th></tr>
             </thead>
-            <tbody id="journal"></tbody>
+            <tbody id="journal" role="rowgroup"></tbody>
           </table>
         </div>
         <div class="table-footer">
@@ -150,6 +150,10 @@
         <div class="inspection">
           <p id="no-selection">Select a transfer from the journal.</p>
           <div id="selection" hidden>
+            <dl class="key-details">
+              <dt>Idempotency key</dt>
+              <dd><code id="inspected-key"></code></dd>
+            </dl>
             <h3>Journal entries</h3>
             <ul class="entry-list" id="entries"></ul>
             <div class="subhead">

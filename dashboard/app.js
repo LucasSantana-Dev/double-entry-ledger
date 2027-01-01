@@ -12,6 +12,7 @@ const pageSize = 5;
 const burstSize = 1_000;
 let db = new Ledger();
 let accountById = new Map();
+let nameCounts = new Map();
 let transfers = [];
 let visibleRows = new Map();
 let selectedId = db.transfers.at(-1)?.id;
@@ -67,6 +68,11 @@ function renderAccounts() {
     byId("accounts").replaceChildren(...rows);
 }
 
+function accountLabel(id) {
+    const { name } = accountById.get(id);
+    return nameCounts.get(name.toLowerCase()) > 1 ? name + " (" + id + ")" : name;
+}
+
 function setStage(node, stage) {
     node.dataset.stage = String(stage);
     node.textContent = stages[stage];
@@ -82,6 +88,7 @@ function renderJournal() {
     journal.replaceChildren(...rows.map(transfer => {
         const { id, from, to, amount, stage } = transfer;
         const row = element("tr");
+        row.setAttribute("role", "row");
         const select = element("button", id, "text-button journal-id");
         select.type = "button";
         select.addEventListener("click", () => {
@@ -94,11 +101,15 @@ function renderJournal() {
         const route = element("td");
         const arrow = element("span", "→", "route-arrow");
         arrow.setAttribute("aria-label", "to");
-        route.append(accountById.get(from).name, arrow, accountById.get(to).name);
+        route.append(element("span", accountLabel(from), "route-name"), arrow,
+            element("span", accountLabel(to), "route-name"));
         const status = element("span", undefined, "pill");
         const statusCell = element("td");
         statusCell.append(status);
-        row.append(idCell, route, element("td", money(amount), "amount"), statusCell);
+        for (const cell of [idCell, route, element("td", money(amount), "amount"), statusCell]) {
+            cell.setAttribute("role", "cell");
+            row.append(cell);
+        }
         visibleRows.set(id, { row, select, status });
         setStage(status, stage);
         return row;
@@ -122,11 +133,12 @@ function updateSelection() {
     if (!transfer) return;
 
     text("inspected-id", transfer.id + " · " + money(transfer.amount));
+    text("inspected-key", transfer.key);
     byId("entries").replaceChildren(...transfer.entries.map(({ accountId, direction, amount }) => {
         const row = element("li");
         row.append(
             element("span", direction, "direction " + direction),
-            element("span", accountById.get(accountId).name),
+            element("span", accountLabel(accountId)),
             element("span", money(amount), "amount"),
         );
         return row;
@@ -223,6 +235,11 @@ function renderReconciliation() {
 
 function refresh() {
     accountById = new Map(db.accounts.map(account => [account.id, account]));
+    nameCounts = new Map();
+    for (const { name } of accountById.values()) {
+        const label = name.toLowerCase();
+        nameCounts.set(label, (nameCounts.get(label) ?? 0) + 1);
+    }
     transfers = db.transfers;
     pending = transfers.some(({ stage }) => stage < 2);
     updateStats();
@@ -253,13 +270,20 @@ function setRunning(value) {
     text("run-label", value ? "Running transfers…" : "Run 1,000 transfers");
 }
 
+function setMetric(id, value) {
+    const placeholder = typeof value === "string";
+    text(id, placeholder ? value : decimal.format(value));
+    byId(id).classList.toggle("metric-placeholder", placeholder);
+    byId(id + "-unit").hidden = placeholder;
+}
+
 function updateBurst({ completed, failed, replays, tps, p95 }) {
     const processed = completed + failed + replays;
     byId("progress").value = processed;
     text("progress-count", integer.format(processed) + " / 1,000");
     text("burst-result", integer.format(completed) + " committed · " + integer.format(failed) + " rejected · " + integer.format(replays) + " replays");
-    text("throughput", decimal.format(tps));
-    text("p95", decimal.format(p95));
+    setMetric("throughput", tps);
+    setMetric("p95", p95);
 }
 
 byId("run-burst").addEventListener("click", async () => {
@@ -273,6 +297,8 @@ byId("run-burst").addEventListener("click", async () => {
     byId("progress").value = 0;
     text("progress-count", "0 / 1,000");
     text("burst-result", "Processing requests…");
+    setMetric("throughput", "Running…");
+    setMetric("p95", "Running…");
     refresh();
     try {
         const metrics = await db.burst(progress => {
@@ -286,6 +312,10 @@ byId("run-burst").addEventListener("click", async () => {
             + integer.format(metrics.completed) + " transfers committed. " + integer.format(metrics.failed) + " requests rejected.");
     } catch (error) {
         announce("notice", error.message, true);
+        if (byId("progress").value === 0) {
+            setMetric("throughput", "Not run");
+            setMetric("p95", "Not run");
+        }
     } finally {
         setRunning(false);
         refresh();
@@ -301,8 +331,8 @@ byId("reset").addEventListener("click", () => {
     page = 0;
     nextKey = 1;
     byId("burst-progress").hidden = true;
-    text("throughput", "…");
-    text("p95", "…");
+    setMetric("throughput", "Not run");
+    setMetric("p95", "Not run");
     announce("inspection-feedback", "");
     refresh();
     announce("notice", "Simulation reset to the starting accounts and transfers.");
@@ -383,7 +413,7 @@ bindDialog("account", null, fields => {
 bindDialog("transfer", () => {
     for (const id of ["transfer-from", "transfer-to"]) {
         const select = byId(id);
-        select.replaceChildren(...Array.from(accountById.values(), ({ id, name }) => new Option(name, id)));
+        select.replaceChildren(...Array.from(accountById.values(), ({ id, name }) => new Option(name + " (" + id + ")", id)));
     }
     byId("transfer-to").selectedIndex = 1;
     const usedKeys = new Set(transfers.map(({ key }) => key));
