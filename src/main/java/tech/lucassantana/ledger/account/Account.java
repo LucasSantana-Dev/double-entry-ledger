@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -31,6 +32,9 @@ public class Account {
     @Column(nullable = false, updatable = false)
     private AccountKind kind;
 
+    @Column(name = "owner_id", updatable = false)
+    private UUID ownerId;
+
     @Column(name = "balance_cents", nullable = false)
     private long balanceCents;
 
@@ -50,13 +54,18 @@ public class Account {
         // for JPA
     }
 
-    private Account(AccountKind kind) {
+    private Account(AccountKind kind, UUID ownerId) {
         this.kind = kind;
+        this.ownerId = ownerId;
         this.createdAt = Instant.now();
     }
 
     public static Account openCustomer() {
-        return new Account(AccountKind.CUSTOMER);
+        return new Account(AccountKind.CUSTOMER, null);
+    }
+
+    public static Account openCustomer(UUID ownerId) {
+        return new Account(AccountKind.CUSTOMER, Objects.requireNonNull(ownerId));
     }
 
     public void debit(long cents) {

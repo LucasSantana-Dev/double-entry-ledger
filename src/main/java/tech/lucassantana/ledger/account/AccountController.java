@@ -1,6 +1,7 @@
 package tech.lucassantana.ledger.account;
 
 import java.net.URI;
+import java.security.Principal;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -22,17 +23,15 @@ class AccountController {
     }
 
     @PostMapping
-    ResponseEntity<AccountResponse> open() {
-        Account account = accounts.save(Account.openCustomer());
+    ResponseEntity<AccountResponse> open(Principal caller) {
+        Account account = accounts.save(Account.openCustomer(UUID.fromString(caller.getName())));
         return ResponseEntity.created(URI.create("/accounts/" + account.getId()))
                 .body(AccountResponse.of(account));
     }
 
-    /** The settlement account is internal, so it answers 404 like an unknown id. */
     @GetMapping("/{id}")
-    AccountResponse get(@PathVariable UUID id) {
-        return accounts.findById(id)
-                .filter(Account::isCustomer)
+    AccountResponse get(@PathVariable UUID id, Principal caller) {
+        return accounts.findByIdAndOwnerId(id, UUID.fromString(caller.getName()))
                 .map(AccountResponse::of)
                 .orElseThrow(() -> new AccountNotFoundException(id));
     }

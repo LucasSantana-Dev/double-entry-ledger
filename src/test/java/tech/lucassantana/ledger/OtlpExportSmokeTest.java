@@ -76,7 +76,8 @@ class OtlpExportSmokeTest {
 
     @Test
     void aTransfersTraceAndALedgerMetricReachTheBackend() {
-        RestClient app = RestClient.create("http://localhost:" + port);
+        RestClient server = RestClient.create("http://localhost:" + port);
+        RestClient app = TestIdentity.create(server).authenticate(server);
         UUID alice = openAccount(app);
         UUID bob = openAccount(app);
         app.post().uri("/deposits")

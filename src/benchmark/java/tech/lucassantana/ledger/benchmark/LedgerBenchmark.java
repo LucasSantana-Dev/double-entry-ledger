@@ -229,6 +229,7 @@ class LedgerBenchmark {
                         httpSampler(app.baseUrl + "/transfers")
                                 .post("{\"fromAccountId\":\"${from}\",\"toAccountId\":\"${to}\",\"amount\":\"${amount}\"}",
                                         ContentType.APPLICATION_JSON)
+                                .header("Authorization", app.authorization())
                                 .header("Idempotency-Key", "${__UUID()}")
                                 .children(jsr223PreProcessor(s -> {
                                     ThreadLocalRandom random = ThreadLocalRandom.current();

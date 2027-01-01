@@ -8,12 +8,15 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,10 +35,13 @@ final class AppProcess implements AutoCloseable {
     /** Cores for the application, for example {@code 0,1}; empty leaves it unpinned as in phase 2. */
     static final String CPUS = System.getProperty("ledger.bench.app.cpus", "");
 
+    private static final Pattern SESSION_TOKEN = Pattern.compile("\"token\"\\s*:\\s*\"([^\"]+)\"");
+
     private final Process process;
     private final Path log;
     private final HttpClient http = HttpClient.newHttpClient();
     final String baseUrl;
+    private String sessionToken;
 
     /** Switches the admission filter off; the application turns it on by default (ADR 0033). */
     static final String ADMISSION_OFF = "--ledger.admission.max-concurrent=0";
@@ -43,7 +49,7 @@ final class AppProcess implements AutoCloseable {
     private AppProcess(Process process, Path log, int port) {
         this.process = process;
         this.log = log;
-        this.baseUrl = "http://localhost:" + port;
+        this.baseUrl = "http://127.0.0.1:" + port;
     }
 
     /**
@@ -86,7 +92,7 @@ final class AppProcess implements AutoCloseable {
                 "--server.port=" + port,
                 "--spring.datasource.url=" + jdbcUrl,
                 "--spring.datasource.username=" + user,
-                "--spring.datasource.password=" + password,
+                "--server.address=127.0.0.1",
                 "--ledger.concurrency.strategy=" + cell.strategy(),
                 "--spring.threads.virtual.enabled=" + cell.virtualThreads(),
                 // The defaults, pinned: the thread grid's hypothesis rests on these two numbers (ADR 0012).
@@ -106,13 +112,15 @@ final class AppProcess implements AutoCloseable {
                 "--logging.structured.format.console="));
         command.addAll(appExtra);
         Files.createDirectories(log.getParent());
-        Process process = new ProcessBuilder(command)
+        ProcessBuilder builder = new ProcessBuilder(command)
                 .redirectErrorStream(true)
-                .redirectOutput(log.toFile())
-                .start();
+                .redirectOutput(log.toFile());
+        builder.environment().put("SPRING_DATASOURCE_PASSWORD", password);
+        Process process = builder.start();
         AppProcess app = new AppProcess(process, log, port);
         try {
             app.awaitHealthy(Duration.ofSeconds(120));
+            app.authenticate();
         } catch (RuntimeException | IOException | InterruptedException e) {
             app.close();
             throw e;
@@ -139,18 +147,44 @@ final class AppProcess implements AutoCloseable {
     }
 
     HttpResponse<String> get(String path) throws IOException, InterruptedException {
-        return http.send(HttpRequest.newBuilder(URI.create(baseUrl + path)).GET().build(),
+        return http.send(request(path).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
     }
 
     HttpResponse<String> post(String path, String idempotencyKey, String json) throws IOException, InterruptedException {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(baseUrl + path))
+        HttpRequest.Builder request = request(path)
                 .header("Content-Type", "application/json")
                 .POST(json == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json));
         if (idempotencyKey != null) {
             request.header("Idempotency-Key", idempotencyKey);
         }
         return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void authenticate() throws IOException, InterruptedException {
+        byte[] random = new byte[24];
+        new SecureRandom().nextBytes(random);
+        String credentials = "{\"username\":\"benchmark-%s\",\"password\":\"%s\"}"
+                .formatted(UUID.randomUUID(), HexFormat.of().formatHex(random));
+        int registered = post("/users", null, credentials).statusCode();
+        if (registered != 201) {
+            throw new IllegalStateException("benchmark registration answered " + registered);
+        }
+        HttpResponse<String> session = post("/sessions", null, credentials);
+        Matcher token = SESSION_TOKEN.matcher(session.body());
+        if (session.statusCode() != 200 || !token.find()) {
+            throw new IllegalStateException("benchmark login did not return a session, status " + session.statusCode());
+        }
+        sessionToken = token.group(1);
+    }
+
+    HttpRequest.Builder request(String path) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(baseUrl + path));
+        return sessionToken == null ? request : request.header("Authorization", authorization());
+    }
+
+    String authorization() {
+        return "Bearer " + sessionToken;
     }
 
     /**
@@ -182,7 +216,7 @@ final class AppProcess implements AutoCloseable {
 
     /** Every statistic of an Actuator metric, or an empty map when the metric has no data yet. */
     Map<String, Double> measurements(String name, Duration timeout) throws IOException, InterruptedException {
-        HttpResponse<String> response = http.send(HttpRequest.newBuilder(URI.create(baseUrl + "/actuator/metrics/" + name))
+        HttpResponse<String> response = http.send(request("/actuator/metrics/" + name)
                 .timeout(timeout).GET().build(), HttpResponse.BodyHandlers.ofString());
         Map<String, Double> values = new HashMap<>();
         if (response.statusCode() == 200) {

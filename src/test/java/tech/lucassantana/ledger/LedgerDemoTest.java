@@ -16,6 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.web.client.RestClient;
 
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
         "server.address=127.0.0.1",
@@ -32,12 +33,15 @@ class LedgerDemoTest {
     @Test
     void demoChecksBalancesAfterReplayAndRejection() throws Exception {
         try (HttpClient http = HttpClient.newHttpClient()) {
-            UUID accountA = openAccount(http);
-            UUID accountB = openAccount(http);
+            RestClient app = RestClient.create("http://127.0.0.1:" + port);
+            TestIdentity alice = TestIdentity.create(app);
+            TestIdentity bob = TestIdentity.create(app);
+            UUID accountA = openAccount(http, alice);
+            UUID accountB = openAccount(http, bob);
             assertThat(accountB).isNotEqualTo(accountA);
             System.out.println("Opened two accounts with 0.00 each.");
 
-            HttpResponse<String> deposit = send(http, write("/deposits", UUID.randomUUID(), """
+            HttpResponse<String> deposit = send(http, write("/deposits", alice, UUID.randomUUID(), """
                     {"accountId":"%s","amount":"100.00"}
                     """.formatted(accountA)), 201);
             assertThat(JsonPath.<String>read(deposit.body(), "$.amount")).isEqualTo("100.00");
@@ -46,7 +50,7 @@ class LedgerDemoTest {
             String transferBody = """
                     {"fromAccountId":"%s","toAccountId":"%s","amount":"30.00"}
                     """.formatted(accountA, accountB);
-            HttpRequest transfer = write("/transfers", UUID.randomUUID(), transferBody);
+            HttpRequest transfer = write("/transfers", alice, UUID.randomUUID(), transferBody);
             HttpResponse<String> first = send(http, transfer, 201);
             UUID transferId = UUID.fromString(JsonPath.read(first.body(), "$.id"));
             assertTransfer(first.body(), accountA, accountB, "30.00");
@@ -59,15 +63,15 @@ class LedgerDemoTest {
             assertTransfer(replay.body(), accountA, accountB, "30.00");
             System.out.println("Replayed the same transfer (Idempotent-Replayed: true).");
 
-            HttpResponse<String> declined = send(http, write("/transfers", UUID.randomUUID(), """
+            HttpResponse<String> declined = send(http, write("/transfers", alice, UUID.randomUUID(), """
                     {"fromAccountId":"%s","toAccountId":"%s","amount":"71.00"}
                     """.formatted(accountA, accountB)), 422);
             assertThat(JsonPath.<String>read(declined.body(), "$.type"))
                     .isEqualTo("/problems/insufficient-funds");
             System.out.println("Rejected overspending (HTTP 422).");
 
-            assertBalance(http, accountA, "70.00");
-            assertBalance(http, accountB, "30.00");
+            assertBalance(http, alice, accountA, "70.00");
+            assertBalance(http, bob, accountB, "30.00");
             System.out.println("Final balances: account A 70.00, account B 30.00.");
         }
     }
@@ -78,28 +82,29 @@ class LedgerDemoTest {
         assertThat(JsonPath.<String>read(body, "$.amount")).isEqualTo(amount);
     }
 
-    private UUID openAccount(HttpClient http) throws IOException, InterruptedException {
-        HttpResponse<String> response = send(http, request("/accounts")
+    private UUID openAccount(HttpClient http, TestIdentity identity) throws IOException, InterruptedException {
+        HttpResponse<String> response = send(http, request("/accounts", identity)
                 .POST(HttpRequest.BodyPublishers.noBody()).build(), 201);
         assertThat(JsonPath.<String>read(response.body(), "$.balance")).isEqualTo("0.00");
         return UUID.fromString(JsonPath.read(response.body(), "$.id"));
     }
 
-    private void assertBalance(HttpClient http, UUID account, String expected)
+    private void assertBalance(HttpClient http, TestIdentity identity, UUID account, String expected)
             throws IOException, InterruptedException {
-        HttpResponse<String> response = send(http, request("/accounts/" + account).GET().build(), 200);
+        HttpResponse<String> response = send(http, request("/accounts/" + account, identity).GET().build(), 200);
         assertThat(JsonPath.<String>read(response.body(), "$.balance")).as("balance of %s", account)
                 .isEqualTo(expected);
     }
 
-    private HttpRequest write(String path, UUID key, String json) {
-        return request(path).header("Content-Type", "application/json")
+    private HttpRequest write(String path, TestIdentity identity, UUID key, String json) {
+        return request(path, identity).header("Content-Type", "application/json")
                 .header("Idempotency-Key", key.toString())
                 .POST(HttpRequest.BodyPublishers.ofString(json)).build();
     }
 
-    private HttpRequest.Builder request(String path) {
+    private HttpRequest.Builder request(String path, TestIdentity identity) {
         return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Authorization", identity.authorization())
                 .timeout(Duration.ofSeconds(10));
     }
 

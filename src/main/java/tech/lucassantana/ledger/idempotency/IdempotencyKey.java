@@ -20,7 +20,7 @@ import org.springframework.data.domain.Persistable;
 public class IdempotencyKey implements Persistable<String> {
 
     @Id
-    @Column(name = "idempotency_key")
+    @Column(name = "idempotency_key", length = 292)
     private String key;
 
     @Column(name = "request_fingerprint", nullable = false, updatable = false)

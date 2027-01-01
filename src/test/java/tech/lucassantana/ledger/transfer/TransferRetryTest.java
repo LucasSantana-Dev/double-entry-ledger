@@ -28,8 +28,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import tech.lucassantana.ledger.TestIdentity;
 import tech.lucassantana.ledger.TestcontainersConfiguration;
 import tech.lucassantana.ledger.account.InsufficientFundsException;
 
@@ -55,12 +55,14 @@ class TransferRetryTest {
     MeterRegistry meters;
 
     MockMvc mvc;
+    private TestIdentity identity;
     UUID from;
     UUID to;
 
     @BeforeEach
     void setUp() throws Exception {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+        mvc = TestIdentity.mvc(context);
+        identity = TestIdentity.create(mvc);
         from = openAccount();
         to = openAccount();
     }
@@ -82,7 +84,7 @@ class TransferRetryTest {
         assertThat(counter("ledger.transfer.unavailable") - unavailableBefore).isEqualTo(1);
         assertThat(counter("ledger.transfer.retries") - retriesBefore)
                 .isEqualTo(TransferService.MAX_ATTEMPTS - 1);
-        assertThat(rows("select count(*) from idempotency_keys where idempotency_key = ?", key)).isZero();
+        assertThat(rows("select count(*) from idempotency_keys where idempotency_key = ?", identity.scopedKey(key))).isZero();
         assertThat(rows("select count(*) from transfers where from_account_id = ?", from)).isZero();
 
         // The key holds nothing, so the client's retry with it goes through once conflicts stop.
@@ -115,7 +117,7 @@ class TransferRetryTest {
     }
 
     private ResultActions transfer(String key) throws Exception {
-        return mvc.perform(post("/transfers")
+        return mvc.perform(post("/transfers").with(identity::authorize)
                 .header("Idempotency-Key", key)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
@@ -124,7 +126,7 @@ class TransferRetryTest {
     }
 
     private UUID openAccount() throws Exception {
-        String body = mvc.perform(post("/accounts")).andExpect(status().isCreated())
+        String body = mvc.perform(post("/accounts").with(identity::authorize)).andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return UUID.fromString(JsonPath.read(body, "$.id"));
     }

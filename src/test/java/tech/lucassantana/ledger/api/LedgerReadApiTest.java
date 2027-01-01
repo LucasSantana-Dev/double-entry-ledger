@@ -19,8 +19,8 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import tech.lucassantana.ledger.TestIdentity;
 import tech.lucassantana.ledger.TestcontainersConfiguration;
 import tech.lucassantana.ledger.account.Account;
 import tech.lucassantana.ledger.account.AccountRepository;
@@ -44,10 +44,12 @@ class LedgerReadApiTest {
     JdbcClient jdbc;
 
     MockMvc mvc;
+    private TestIdentity identity;
 
     @BeforeEach
-    void setUp() {
-        mvc = MockMvcBuilders.webAppContextSetup(context).build();
+    void setUp() throws Exception {
+        mvc = TestIdentity.mvc(context);
+        identity = TestIdentity.create(mvc);
     }
 
     @Test
@@ -57,7 +59,7 @@ class LedgerReadApiTest {
         UUID deposit = deposit(alice);
         UUID original = transfer(alice, bob, 3_00);
 
-        String depositDetails = mvc.perform(get("/transfers/{id}", deposit))
+        String depositDetails = mvc.perform(get("/transfers/{id}", deposit).with(identity::authorize))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(deposit.toString()))
                 .andExpect(jsonPath("$.type").value("DEPOSIT"))
@@ -70,7 +72,7 @@ class LedgerReadApiTest {
                 .andReturn().getResponse().getContentAsString();
         assertThat(depositDetails).doesNotContain(Account.SETTLEMENT_ID.toString(), "idempotency");
 
-        mvc.perform(get("/transfers/{id}", original))
+        mvc.perform(get("/transfers/{id}", original).with(identity::authorize))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.type").value("TRANSFER"))
                 .andExpect(jsonPath("$.fromAccountId").value(alice.toString()))
@@ -79,12 +81,12 @@ class LedgerReadApiTest {
 
         UUID compensation = reverse(original);
 
-        mvc.perform(get("/transfers/{id}", original))
+        mvc.perform(get("/transfers/{id}", original).with(identity::authorize))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.amount").value("3.00"))
                 .andExpect(jsonPath("$.reversalOfId").value(nullValue()))
                 .andExpect(jsonPath("$.reversedById").value(compensation.toString()));
-        mvc.perform(get("/transfers/{id}", compensation))
+        mvc.perform(get("/transfers/{id}", compensation).with(identity::authorize))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.type").value("REVERSAL"))
                 .andExpect(jsonPath("$.fromAccountId").value(bob.toString()))
@@ -93,10 +95,10 @@ class LedgerReadApiTest {
                 .andExpect(jsonPath("$.reversalOfId").value(original.toString()))
                 .andExpect(jsonPath("$.reversedById").value(nullValue()));
 
-        mvc.perform(get("/transfers/{id}", UUID.randomUUID()))
+        mvc.perform(get("/transfers/{id}", UUID.randomUUID()).with(identity::authorize))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.type").value("/problems/transfer-not-found"));
-        mvc.perform(get("/transfers/{id}", "invalid"))
+        mvc.perform(get("/transfers/{id}", "invalid").with(identity::authorize))
                 .andExpect(status().isBadRequest());
     }
 
@@ -109,7 +111,8 @@ class LedgerReadApiTest {
         UUID newer = transfer(alice, bob, 5_00);
         awaitLines(alice, 3);
 
-        String first = mvc.perform(get("/accounts/{id}/statement", alice).param("limit", "2"))
+        String first = mvc.perform(get("/accounts/{id}/statement", alice)
+                        .with(identity::authorize).param("limit", "2"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.items[0].transferId").value(newer.toString()))
@@ -125,18 +128,18 @@ class LedgerReadApiTest {
         awaitLines(alice, 4);
         awaitLines(bob, 3);
 
-        mvc.perform(get("/accounts/{id}/statement", alice).param("limit", "2")
+        mvc.perform(get("/accounts/{id}/statement", alice).with(identity::authorize).param("limit", "2")
                         .param("before", cursor.toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].transferId").value(deposit.toString()))
                 .andExpect(jsonPath("$.items[0].amount").value("20.00"))
                 .andExpect(jsonPath("$.nextBefore").value(nullValue()));
-        mvc.perform(get("/accounts/{id}/statement", alice).param("limit", "1"))
+        mvc.perform(get("/accounts/{id}/statement", alice).with(identity::authorize).param("limit", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].transferId").value(compensation.toString()))
                 .andExpect(jsonPath("$.items[0].amount").value("3.00"));
-        mvc.perform(get("/accounts/{id}/statement", bob))
+        mvc.perform(get("/accounts/{id}/statement", bob).with(identity::authorize))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(3))
                 .andExpect(jsonPath("$.items[0].transferId").value(compensation.toString()))
@@ -150,7 +153,7 @@ class LedgerReadApiTest {
     @Test
     void returnsEmptyPagesAndHidesUnknownAndSettlementAccounts() throws Exception {
         UUID empty = openAccount();
-        mvc.perform(get("/accounts/{id}/statement", empty))
+        mvc.perform(get("/accounts/{id}/statement", empty).with(identity::authorize))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isEmpty())
                 .andExpect(jsonPath("$.nextBefore").value(nullValue()));
@@ -158,16 +161,16 @@ class LedgerReadApiTest {
         UUID funded = openAccount();
         deposit(funded);
         awaitLines(funded, 1);
-        mvc.perform(get("/accounts/{id}/statement", funded).param("before", "1"))
+        mvc.perform(get("/accounts/{id}/statement", funded).with(identity::authorize).param("before", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isEmpty())
                 .andExpect(jsonPath("$.nextBefore").value(nullValue()));
-        mvc.perform(get("/accounts/{id}/statement", funded).param("before", Long.toString(Long.MAX_VALUE)))
+        mvc.perform(get("/accounts/{id}/statement", funded).with(identity::authorize).param("before", Long.toString(Long.MAX_VALUE)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1));
 
         for (UUID hidden : new UUID[] {UUID.randomUUID(), Account.SETTLEMENT_ID}) {
-            mvc.perform(get("/accounts/{id}/statement", hidden))
+            mvc.perform(get("/accounts/{id}/statement", hidden).with(identity::authorize))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.type").value("/problems/account-not-found"));
         }
@@ -177,12 +180,14 @@ class LedgerReadApiTest {
     void rejectsInvalidLimitsAndCursors() throws Exception {
         UUID account = openAccount();
         for (String limit : new String[] {"", "0", "-1", "101", "1.5", Integer.MAX_VALUE + "0"}) {
-            assertInvalidPagination(mvc.perform(get("/accounts/{id}/statement", account).param("limit", limit)));
+            assertInvalidPagination(mvc.perform(get("/accounts/{id}/statement", account)
+                    .with(identity::authorize).param("limit", limit)));
         }
         for (String before : new String[] {"", "0", "-1", "abc", Long.MAX_VALUE + "0"}) {
-            assertInvalidPagination(mvc.perform(get("/accounts/{id}/statement", account).param("before", before)));
+            assertInvalidPagination(mvc.perform(get("/accounts/{id}/statement", account)
+                    .with(identity::authorize).param("before", before)));
         }
-        mvc.perform(get("/accounts/{id}/statement", account).param("limit", "100"))
+        mvc.perform(get("/accounts/{id}/statement", account).with(identity::authorize).param("limit", "100"))
                 .andExpect(status().isOk());
     }
 
@@ -192,7 +197,7 @@ class LedgerReadApiTest {
     }
 
     private UUID openAccount() {
-        return accounts.save(Account.openCustomer()).getId();
+        return accounts.save(Account.openCustomer(identity.id())).getId();
     }
 
     private UUID deposit(UUID account) {
@@ -204,7 +209,8 @@ class LedgerReadApiTest {
     }
 
     private UUID reverse(UUID id) throws Exception {
-        String body = mvc.perform(post("/transfers/{id}/reversals", id).header("Idempotency-Key", key()))
+        String body = mvc.perform(post("/transfers/{id}/reversals", id)
+                        .with(identity::authorize).header("Idempotency-Key", key()))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return UUID.fromString(JsonPath.read(body, "$.id"));

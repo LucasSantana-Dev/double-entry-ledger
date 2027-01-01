@@ -10,6 +10,12 @@ import org.springframework.data.jpa.repository.Query;
 
 public interface AccountRepository extends JpaRepository<Account, UUID> {
 
+    Optional<Account> findByIdAndOwnerId(UUID id, UUID ownerId);
+
+    boolean existsByIdAndOwnerId(UUID id, UUID ownerId);
+
+    boolean existsByIdAndOwnerIdIsNotNull(UUID id);
+
     /** Row lock held until commit, so concurrent transfers on this account run one at a time (ADR 0007). */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Account a where a.id = :id")

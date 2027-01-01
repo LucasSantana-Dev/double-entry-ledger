@@ -27,6 +27,7 @@ import json
 import os
 import random
 import re
+import secrets
 import shutil
 import statistics
 import subprocess
@@ -139,11 +140,13 @@ def memory_peak_mib(container):
     return round(int(out) / 2**20, 1) if out.isdigit() else None
 
 
-def http(method, url, key=None, body=None, timeout=30):
+def http(method, url, key=None, body=None, timeout=30, token=None):
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, method=method)
     if body is not None:
         request.add_header("Content-Type", "application/json")
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
     if key:
         request.add_header("Idempotency-Key", key)
     try:
@@ -194,13 +197,21 @@ def smoke(stack, base):
 def load(base, accounts, transfers, concurrency, hot_share):
     """Opens and funds accounts, then sends transfers from `concurrency` threads; 30% touch account 0."""
     run_id = f"fp-{int(time.time())}"
+    credentials = {"username": f"footprint-{secrets.token_hex(12)}", "password": secrets.token_hex(24)}
+    status, _ = http("POST", f"{base}/users", body=credentials)
+    if status != 201:
+        raise RuntimeError(f"registration answered {status}")
+    status, session = http("POST", f"{base}/sessions", body=credentials)
+    if status != 200:
+        raise RuntimeError(f"login answered {status}")
+    token = json.loads(session)["token"]
     ids = []
     for i in range(accounts):
-        status, body = http("POST", f"{base}/accounts", key=f"{run_id}-acc-{i}")
+        status, body = http("POST", f"{base}/accounts", token=token)
         if status != 201:
             raise RuntimeError(f"account {i}: {status} {body}")
         ids.append(json.loads(body)["id"])
-        status, body = http("POST", f"{base}/deposits", key=f"{run_id}-dep-{i}",
+        status, body = http("POST", f"{base}/deposits", key=f"{run_id}-dep-{i}", token=token,
                             body={"accountId": ids[-1], "amount": "1000.00"})
         if status != 201:
             raise RuntimeError(f"deposit {i}: {status} {body}")
@@ -216,7 +227,7 @@ def load(base, accounts, transfers, concurrency, hot_share):
 
     def send(item):
         n, a, b, amount = item
-        status, _ = http("POST", f"{base}/transfers", key=f"{run_id}-t-{n}",
+        status, _ = http("POST", f"{base}/transfers", key=f"{run_id}-t-{n}", token=token,
                          body={"fromAccountId": a, "toAccountId": b, "amount": amount})
         with lock:
             statuses[status] = statuses.get(status, 0) + 1
