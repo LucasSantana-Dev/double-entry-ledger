@@ -26,6 +26,6 @@ The existing [Maven build](../../pom.xml), [Compose configuration](../../compose
 
 ## Consequences and verification
 
-The demonstration uses a single JavaScript runtime. It shows how simulated requests are handled and how events affect the projection. Browser timings depend on the device and page scheduling. PostgreSQL contention, broker recovery and Java throughput remain covered by the [integration tests and experiments](../results.md).
+The burst enqueues 1,000 asynchronous requests together in one JavaScript runtime. It releases 20 batches of 50 at 90 ms intervals, alternating $1 transfers between the two accounts with the highest balances. Throughput is successful unique transfers per second, and p95 measures submission through completion, including the simulated queue delay. Both figures illustrate how requests move through that queue and depend on the device and browser scheduler. See the [integration tests and experiments](../results.md) for PostgreSQL contention, broker recovery and Java throughput.
 
 Verify the browser model with `node --test dashboard/ledger.test.js`. Exercise the dashboard from the local file, including the transfer, replay, burst, event flow, reconciliation and reset. [Phase 11 acceptance criteria](../specs/2027-01-01-phase-11-dashboard/spec.md)
