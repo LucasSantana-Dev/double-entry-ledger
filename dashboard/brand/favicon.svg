@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Ledger Lab</title>
+  <rect width="256" height="256" rx="48" fill="#4E43D1"/>
+  <path fill="#FFFFFF" d="M32 64 64 32V192H192L160 224H32ZM96 64 128 32V128H224L192 160H96Z"/>
+</svg>

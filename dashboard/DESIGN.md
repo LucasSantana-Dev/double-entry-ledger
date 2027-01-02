@@ -4,7 +4,7 @@ The dashboard is an offline product app for engineers reviewing the ledger. The 
 
 ## Identity and layout
 
-The Ledger Lab mark, indigo accent, mint status color and system type stack carry over from the existing dashboard and portfolio recording. The baseline had four separate summary tiles with colored icons competing with the primary action. The shared summary surface groups counts and timings with rules and aligned figures. An indigo edge and the transaction ID identify the selected row. The inspector places the debit and credit together with signed values. Color supplements the words and signs.
+The approved Ledger Lab Encaixe lockup and favicon identify the dashboard. The indigo accent, mint status color and system type stack carry over from the existing dashboard. The baseline had four separate summary tiles with colored icons competing with the primary action. The shared summary surface groups counts and timings with rules and aligned figures. An indigo edge and the transaction ID identify the selected row. The inspector places the debit and credit together with signed values. Color supplements the words and signs.
 
 | Role | Tokens and use |
 |---|---|

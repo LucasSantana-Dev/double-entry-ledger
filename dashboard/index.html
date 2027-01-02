@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Ledger Lab | Double-entry ledger</title>
+  <link rel="icon" href="brand/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="brand/favicon.svg" type="image/svg+xml" sizes="any">
   <link rel="stylesheet" href="style.css">
   <script defer src="ledger.js"></script>
   <script defer src="app.js"></script>
@@ -12,7 +14,6 @@
 <body>
   <a class="skip-link" href="#main">Skip to dashboard</a>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="i-logo" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5-9-5Zm0 4 9 5 9-5M3 16l9 5 9-5"/></symbol>
     <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2.5 8.3M3 4v6h6"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 5v14l11-7z"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
@@ -31,10 +32,7 @@
 
   <header class="topbar">
     <div class="container topbar-inner">
-      <div class="brand">
-        <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#i-logo"></use></svg></span>
-        <span>Ledger Lab</span>
-      </div>
+      <img class="brand" src="brand/horizontal.svg" alt="Ledger Lab" width="896" height="256">
       <div class="header-actions">
         <span class="pill simulation"><span class="dot"></span> Simulation</span>
         <button class="button quiet" id="reset" type="button"><svg class="icon" aria-hidden="true"><use href="#i-reset"></use></svg> Reset</button>
