@@ -224,7 +224,7 @@ function renderChart() {
         });
     }
     const tickIndices = new Set([0, values.length - 1]);
-    if (right - left >= 240) tickIndices.add(Math.round((values.length - 1) / 2));
+    if (right - left >= 340) tickIndices.add(Math.round((values.length - 1) / 2));
     for (const index of tickIndices) {
         if (!names[index]) continue;
         const alignment = index === 0 ? "start" : index === values.length - 1 ? "end" : "middle";
