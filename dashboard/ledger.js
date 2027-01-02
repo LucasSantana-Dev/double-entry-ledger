@@ -1,6 +1,11 @@
 "use strict";
 
-class LedgerInputError extends Error {}
+class LedgerInputError extends Error {
+    constructor(message, field) {
+        super(message);
+        this.field = field;
+    }
+}
 
 globalThis.Ledger = class Ledger {
     #accounts = new Map();
@@ -13,7 +18,7 @@ globalThis.Ledger = class Ledger {
     #openingTotal = 0;
     #burstNumber = 0;
     #running = false;
-    #metrics = { completed: 0, failed: 0, replays: 0, tps: 0, p95: 0, series: [] };
+    #metrics = { completed: 0, failed: 0, replays: 0, cancelled: 0, tps: 0, p95: 0, series: [] };
 
     constructor() {
         const treasury = this.create("Treasury", 2_500_000).id;
@@ -50,14 +55,14 @@ globalThis.Ledger = class Ledger {
     create(name, openingCents) {
         const label = typeof name === "string" ? name.trim() : "";
         if (!label || label.length > 80) {
-            throw new LedgerInputError("Enter an account name from 1 to 80 characters.");
+            throw new LedgerInputError("Enter an account name from 1 to 80 characters.", "name");
         }
         if (!Number.isSafeInteger(openingCents) || openingCents < 0) {
-            throw new LedgerInputError("Opening balance must be a nonnegative whole number of cents.");
+            throw new LedgerInputError("Opening balance must be a nonnegative whole number of cents.", "opening");
         }
         // Bound the sum of every account so reconciliation can also sum differences exactly.
         if (openingCents > Math.floor(Number.MAX_SAFE_INTEGER / 2) - this.#openingTotal) {
-            throw new LedgerInputError("This opening balance exceeds the simulation limit.");
+            throw new LedgerInputError("This opening balance exceeds the simulation limit.", "opening");
         }
         const id = "A-" + String(this.#accounts.size + 1).padStart(3, "0");
         const account = { id, name: label, openingCents, balance: openingCents, projectedBalance: openingCents };
@@ -70,24 +75,24 @@ globalThis.Ledger = class Ledger {
         const source = this.#accounts.get(from);
         const destination = this.#accounts.get(to);
         if (!source || !destination || from === to) {
-            throw new LedgerInputError("Choose two different accounts.");
+            throw new LedgerInputError("Choose two different accounts.", source ? "to" : "from");
         }
         if (!Number.isSafeInteger(cents) || cents <= 0) {
-            throw new LedgerInputError("Transfer amount must be a positive whole number of cents.");
+            throw new LedgerInputError("Transfer amount must be a positive whole number of cents.", "amount");
         }
         const token = typeof key === "string" ? key.trim() : "";
         if (!token || token.length > 128) {
-            throw new LedgerInputError("Enter an idempotency key from 1 to 128 characters.");
+            throw new LedgerInputError("Enter an idempotency key from 1 to 128 characters.", "key");
         }
         const existing = this.#byKey.get(token);
         if (existing) {
             if (existing.from !== from || existing.to !== to || existing.amount !== cents) {
-                throw new LedgerInputError("This idempotency key already belongs to a different transfer.");
+                throw new LedgerInputError("This idempotency key already belongs to a different transfer.", "key");
             }
             return { transfer: this.#snapshot(existing), replay: true };
         }
         if (source.balance < cents) {
-            throw new LedgerInputError("The source account has insufficient funds.");
+            throw new LedgerInputError("The source account has insufficient funds.", "amount");
         }
 
         // This synchronous commit is atomic within the browser event loop.
@@ -144,14 +149,27 @@ globalThis.Ledger = class Ledger {
         return { ok: drift === 0 && projectionDrift === 0 && pending === 0, drift, projectionDrift, pending };
     }
 
-    async burst(onProgress = () => {}) {
+    async burst(onProgress = () => {}, signal) {
         if (this.#running) {
             throw new LedgerInputError("A burst is already running.");
         }
         this.#running = true;
-        this.#metrics = { completed: 0, failed: 0, replays: 0, tps: 0, p95: 0, series: [] };
+        this.#metrics = { completed: 0, failed: 0, replays: 0, cancelled: 0, tps: 0, p95: 0, series: [] };
+        const count = 1_000;
+        const pending = new Map();
+        const cancelPending = () => {
+            for (const [timer, release] of pending) {
+                clearTimeout(timer);
+                release(false);
+            }
+            pending.clear();
+        };
         try {
-            const count = 1_000;
+            if (signal?.aborted) {
+                this.#metrics.cancelled = count;
+                return this.metrics;
+            }
+            signal?.addEventListener("abort", cancelPending, { once: true });
             const batchSize = 50;
             const batchDelay = 90;
             const [first, second] = this.accounts.sort((a, b) => b.balance - a.balance);
@@ -166,11 +184,17 @@ globalThis.Ledger = class Ledger {
             let previousSample = started;
             const batches = Array.from({ length: count / batchSize }, async (_, batch) => {
                 const offset = batch * batchSize;
-                const gate = new Promise(resolve => setTimeout(resolve, (batch + 1) * batchDelay));
+                const gate = new Promise(resolve => {
+                    const timer = setTimeout(() => {
+                        pending.delete(timer);
+                        resolve(true);
+                    }, (batch + 1) * batchDelay);
+                    pending.set(timer, resolve);
+                });
                 const requests = Array.from({ length: batchSize }, async (_, index) => {
                     const i = offset + index;
                     const [source, destination] = i % 2 === 0 ? [first, second] : [second, first];
-                    await gate;
+                    if (!await gate) return;
                     try {
                         const { replay } = this.transfer(source.id, destination.id, 100, prefix + (i + 1));
                         return replay ? "replays" : "completed";
@@ -184,6 +208,7 @@ globalThis.Ledger = class Ledger {
                     }
                 });
                 const outcomes = await Promise.all(requests);
+                if (!await gate) return;
                 const completedBefore = this.#metrics.completed;
                 for (const outcome of outcomes) {
                     this.#metrics[outcome]++;
@@ -197,12 +222,17 @@ globalThis.Ledger = class Ledger {
                 onProgress(this.metrics);
             });
             const outcomes = await Promise.allSettled(batches);
-            const aborted = outcomes.find(outcome => outcome.status === "rejected");
-            if (aborted) {
-                throw aborted.reason;
+            const rejection = outcomes.find(outcome => outcome.status === "rejected");
+            if (rejection) {
+                throw rejection.reason;
+            }
+            if (signal?.aborted) {
+                const { completed, failed, replays } = this.#metrics;
+                this.#metrics.cancelled = count - completed - failed - replays;
             }
             return this.metrics;
         } finally {
+            signal?.removeEventListener("abort", cancelPending);
             this.#running = false;
         }
     }

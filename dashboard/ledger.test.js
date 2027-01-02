@@ -47,7 +47,10 @@ test("rejects invalid and unfunded movements without ledger or outbox changes", 
     assert.throws(() => db.transfer(source.id, destination.id, 0, "zero"), /positive whole number/);
     assert.throws(() => db.transfer(source.id, destination.id, 0.1, "fractional"), /whole number/);
     assert.throws(() => db.transfer(source.id, destination.id, 1, ""), /idempotency key/);
-    assert.throws(() => db.transfer(source.id, destination.id, 1, "unfunded"), /insufficient funds/);
+    assert.throws(() => db.transfer(source.id, destination.id, 1, "unfunded"), {
+        message: /insufficient funds/,
+        field: "amount",
+    });
     assert.deepEqual(db.accounts, accountsBefore);
     assert.deepEqual(db.transfers, transfersBefore);
     assert.equal(db.reconcile().pending, 0);
@@ -94,6 +97,7 @@ test("a 1,000-request burst reports progress, keeps balances and reconciles", as
     assert.equal(result.completed, 1_000);
     assert.equal(result.failed, 0);
     assert.equal(result.replays, 0);
+    assert.equal(result.cancelled, 0);
     assert.ok(result.tps > 0);
     assert.ok(result.p95 > 0);
     assert.equal(result.series.length, 20);
@@ -109,4 +113,50 @@ test("a 1,000-request burst reports progress, keeps balances and reconciles", as
     const reset = new Ledger();
     assert.equal(reset.transfers.length, 8);
     assert.equal(reset.metrics.completed, 0);
+});
+
+
+test("stopping a burst preserves processed transfers and releases the queue", { timeout: 1_500 }, async () => {
+    const db = new Ledger();
+    const controller = new AbortController();
+    const samples = [];
+    const before = db.accounts.map(({ balance }) => balance);
+    const result = await db.burst(metrics => {
+        samples.push(metrics);
+        controller.abort();
+    }, controller.signal);
+
+    assert.equal(samples.length, 1);
+    assert.equal(result.completed, 50);
+    assert.equal(result.cancelled, 950);
+    assert.deepEqual(result, { ...samples[0], cancelled: 950 });
+    assert.equal(db.transfers.length, 58);
+    assert.deepEqual(db.accounts.map(({ balance }) => balance), before);
+    assert.equal(db.reconcile().pending, 50);
+    db.tick();
+    db.tick();
+    assert.deepEqual(db.reconcile(), { ok: true, drift: 0, projectionDrift: 0, pending: 0 });
+
+    const next = new AbortController();
+    const rerun = await db.burst(() => next.abort(), next.signal);
+    assert.equal(rerun.completed, 50);
+    assert.equal(rerun.cancelled, 950);
+    assert.equal(db.transfers.length, 108);
+    assert.equal(samples.length, 1);
+});
+
+test("a signal cancelled before the first batch leaves balances and metrics untouched", async () => {
+    const db = new Ledger();
+    const controller = new AbortController();
+    const before = db.accounts;
+    const notify = () => assert.fail("A cancelled batch should not report progress");
+    const pending = db.burst(notify, controller.signal);
+    controller.abort();
+
+    const expected = { ...db.metrics, cancelled: 1_000 };
+    assert.deepEqual(await pending, expected);
+    assert.deepEqual(await db.burst(notify, controller.signal), expected);
+    assert.deepEqual(db.accounts, before);
+    assert.equal(db.transfers.length, 8);
+    assert.equal(db.reconcile().ok, true);
 });

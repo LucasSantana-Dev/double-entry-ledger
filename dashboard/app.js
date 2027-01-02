@@ -10,6 +10,9 @@ const stages = ["Outbox", "Kafka", "Statement"];
 const tones = ["violet", "blue", "green", "amber"];
 const pageSize = 5;
 const burstSize = 1_000;
+const chart = byId("chart");
+const defaultChartWidth = 560;
+let chartWidth = defaultChartWidth;
 let db = new Ledger();
 let accountById = new Map();
 let nameCounts = new Map();
@@ -18,6 +21,7 @@ let visibleRows = new Map();
 let selectedId = db.transfers.at(-1)?.id;
 let page = 0;
 let running = false;
+let burstController;
 let runningMetrics = false;
 let reconcileActive = false;
 let pending = false;
@@ -34,14 +38,21 @@ function announce(id, message, error = false) {
     const target = byId(id);
     target.dataset.error = String(error);
     target.textContent = message;
-    target.hidden = !message;
 }
 
-function amountInCents(value) {
+function amountInCents(value, field) {
     const parts = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
-    if (!parts) throw new Error("Enter a dollar amount with up to two decimal places.");
+    if (!parts) {
+        const error = new Error("Enter a dollar amount with up to two decimal places.");
+        error.field = field;
+        throw error;
+    }
     const cents = Number(parts[1]) * 100 + Number((parts[2] ?? "").padEnd(2, "0"));
-    if (!Number.isSafeInteger(cents)) throw new Error("This dollar amount exceeds the simulation limit.");
+    if (!Number.isSafeInteger(cents)) {
+        const error = new Error("Enter a smaller dollar amount to stay within the simulation limit.");
+        error.field = field;
+        throw error;
+    }
     return cents;
 }
 
@@ -80,6 +91,8 @@ function setStage(node, stage) {
 
 function renderJournal() {
     const journal = byId("journal");
+    const focusedId = document.activeElement?.classList.contains("journal-id")
+        ? document.activeElement.textContent : undefined;
     const first = transfers.length - page * pageSize;
     const last = Math.max(0, first - pageSize);
     const rows = transfers.slice(last, first).reverse();
@@ -91,10 +104,12 @@ function renderJournal() {
         row.setAttribute("role", "row");
         const select = element("button", id, "text-button journal-id");
         select.type = "button";
+        select.setAttribute("aria-label", "Inspect " + id);
         select.addEventListener("click", () => {
             selectedId = id;
             announce("inspection-feedback", "");
             updateSelection();
+            if (matchMedia("(max-width: 820px)").matches) byId("inspector-title").focus();
         });
         const idCell = element("td");
         idCell.append(select);
@@ -115,6 +130,10 @@ function renderJournal() {
         return row;
     }));
 
+    if (focusedId) {
+        const button = visibleRows.get(focusedId)?.select ?? visibleRows.values().next().value?.select;
+        button?.focus({ preventScroll: true });
+    }
     byId("newer").disabled = page === 0 || running;
     byId("older").disabled = last === 0 || running;
     text("journal-count", integer.format(last + 1) + " to " + integer.format(first) + " of " + integer.format(transfers.length));
@@ -139,7 +158,7 @@ function updateSelection() {
         row.append(
             element("span", direction, "direction " + direction),
             element("span", accountLabel(accountId)),
-            element("span", money(amount), "amount"),
+            element("span", (direction === "debit" ? "−" : "+") + money(amount), "amount"),
         );
         return row;
     }));
@@ -174,8 +193,8 @@ function renderChart() {
     const max = Math.max(1, ...values);
     const scale = 10 ** Math.floor(Math.log10(max));
     const top = Math.ceil(max / scale) * scale;
-    const left = 64;
-    const right = 549;
+    const left = chartWidth === defaultChartWidth ? 64 : 72;
+    const right = chartWidth - 11;
     const topY = 12;
     const baseline = 149;
     const nodes = [];
@@ -204,14 +223,15 @@ function renderChart() {
             nodes.push(marker);
         });
     }
-    const tickIndices = new Set([0, Math.round((values.length - 1) / 2), values.length - 1]);
+    const tickIndices = new Set([0, values.length - 1]);
+    if (right - left >= 340) tickIndices.add(Math.round((values.length - 1) / 2));
     for (const index of tickIndices) {
         if (!names[index]) continue;
         const alignment = index === 0 ? "start" : index === values.length - 1 ? "end" : "middle";
         nodes.push(svg("text", { x: points[index][0], y: 174, "text-anchor": alignment }, names[index]));
     }
     const series = names.map((name, i) => name + " " + readableValue(values[i])).join(", ");
-    byId("chart").setAttribute("aria-label", (plotBurst ? "Simulated throughput by batch. " : "Recent transfer amounts. ") + series);
+    chart.setAttribute("aria-label", (plotBurst ? "Simulated throughput by batch. " : "Recent transfer amounts. ") + series);
     text("chart-caption", plotBurst ? "Successful transfers per second by batch" : "Amounts across the latest transfers");
     const chartKey = byId("chart-key");
     chartKey.replaceChildren(element("span", undefined, "dot"), plotBurst ? "Simulated throughput" : "Transfer amount");
@@ -227,9 +247,15 @@ function renderReconciliation() {
     }
     const { ok, drift, projectionDrift, pending } = db.reconcile();
     status.dataset.ok = String(ok);
-    const result = ok
-        ? "Balanced. Journal and statements agree."
-        : "Journal drift " + money(drift) + " · Statement drift " + money(projectionDrift) + " · " + integer.format(pending) + " pending";
+    let result;
+    if (ok) {
+        result = "Balanced. Journal and statements agree.";
+    } else if (pending && drift === 0) {
+        const events = pending === 1 ? "1 event is" : integer.format(pending) + " events are";
+        result = events + " in transit. Rechecking as the statement updates.";
+    } else {
+        result = "Journal difference " + money(drift) + " · Statement difference " + money(projectionDrift);
+    }
     if (status.textContent !== result) status.textContent = result;
 }
 
@@ -266,8 +292,12 @@ setInterval(() => {
 
 function setRunning(value) {
     running = value;
-    for (const id of ["run-burst", "reset", "open-account", "open-transfer", "replay"]) byId(id).disabled = value;
-    text("run-label", value ? "Running transfers…" : "Run 1,000 transfers");
+    for (const id of ["reset", "open-account", "open-transfer", "replay"]) byId(id).disabled = value;
+    const button = byId("run-burst");
+    button.dataset.running = String(value);
+    button.removeAttribute("aria-disabled");
+    byId("run-icon").setAttribute("href", value ? "#i-stop" : "#i-play");
+    text("run-label", value ? "Stop · 0 / 1,000" : "Run 1,000 transfers");
 }
 
 function setMetric(id, value) {
@@ -277,17 +307,27 @@ function setMetric(id, value) {
     byId(id + "-unit").hidden = placeholder;
 }
 
-function updateBurst({ completed, failed, replays, tps, p95 }) {
+function updateBurst({ completed, failed, replays, tps, p95, cancelled = 0 }) {
     const processed = completed + failed + replays;
     byId("progress").value = processed;
-    text("progress-count", integer.format(processed) + " / 1,000");
-    text("burst-result", integer.format(completed) + " committed · " + integer.format(failed) + " rejected · " + integer.format(replays) + " replays");
-    setMetric("throughput", tps);
-    setMetric("p95", p95);
+    const count = integer.format(processed) + " / 1,000";
+    text("progress-count", count);
+    if (!burstController.signal.aborted) text("run-label", "Stop · " + count);
+    text("burst-result", integer.format(completed) + " committed · " + integer.format(failed)
+        + " rejected · " + integer.format(replays) + " replays" + (cancelled ? " · " + integer.format(cancelled) + " stopped" : ""));
+    setMetric("throughput", processed ? tps : "Not run");
+    setMetric("p95", processed ? p95 : "Not run");
 }
 
 byId("run-burst").addEventListener("click", async () => {
-    if (running) return;
+    if (running) {
+        if (burstController.signal.aborted) return;
+        burstController.abort();
+        text("run-label", "Stopping…");
+        byId("run-burst").setAttribute("aria-disabled", "true");
+        return;
+    }
+    burstController = new AbortController();
     setRunning(true);
     runningMetrics = true;
     page = 0;
@@ -304,12 +344,16 @@ byId("run-burst").addEventListener("click", async () => {
         const metrics = await db.burst(progress => {
             updateBurst(progress);
             refresh();
-        });
+        }, burstController.signal);
+        updateBurst(metrics);
         reconcileActive = true;
         selectedId = transfers.at(-1)?.id;
+        const stopped = metrics.cancelled ?? 0;
         const processed = metrics.completed + metrics.failed + metrics.replays;
-        announce("notice", (processed === burstSize ? "Burst complete. " : "Burst ended. ")
-            + integer.format(metrics.completed) + " transfers committed. " + integer.format(metrics.failed) + " requests rejected.");
+        const outcome = stopped ? "Burst stopped. " : processed === burstSize ? "Burst complete. " : "Burst ended. ";
+        announce("notice", outcome + integer.format(metrics.completed) + " transfers committed. "
+            + integer.format(metrics.failed) + " requests rejected."
+            + (stopped ? " " + integer.format(stopped) + " requests stopped before processing." : ""));
     } catch (error) {
         announce("notice", error.message, true);
         if (byId("progress").value === 0) {
@@ -317,13 +361,21 @@ byId("run-burst").addEventListener("click", async () => {
             setMetric("p95", "Not run");
         }
     } finally {
+        burstController = undefined;
         setRunning(false);
         refresh();
         if (document.activeElement === document.body) byId("run-burst").focus();
     }
 });
 
+const resetDialog = byId("reset-dialog");
 byId("reset").addEventListener("click", () => {
+    resetDialog.returnValue = "";
+    resetDialog.showModal();
+});
+resetDialog.addEventListener("close", () => {
+    byId("reset").focus();
+    if (resetDialog.returnValue !== "reset") return;
     db = new Ledger();
     selectedId = db.transfers.at(-1)?.id;
     runningMetrics = false;
@@ -383,15 +435,27 @@ function bindDialog(prefix, open, submit) {
     const dialog = byId(prefix + "-dialog");
     const form = byId(prefix + "-form");
     const errorMessage = form.querySelector(".form-error");
+    const trigger = byId("open-" + prefix);
+    const fields = Array.from(form.querySelectorAll("input, select"));
+    const descriptions = new Map(fields.map(field => [field, field.getAttribute("aria-describedby")]));
+    function clearError() {
+        errorMessage.textContent = "";
+        for (const [field, description] of descriptions) {
+            field.removeAttribute("aria-invalid");
+            if (description) field.setAttribute("aria-describedby", description);
+            else field.removeAttribute("aria-describedby");
+        }
+    }
     dialog.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => dialog.close()));
-    byId("open-" + prefix).addEventListener("click", () => {
-        errorMessage.hidden = true;
+    trigger.addEventListener("click", () => {
+        clearError();
         form.reset();
         if (open) open();
         dialog.showModal();
     });
     form.addEventListener("submit", event => {
         event.preventDefault();
+        clearError();
         try {
             const message = submit(new FormData(form));
             dialog.close();
@@ -400,13 +464,19 @@ function bindDialog(prefix, open, submit) {
             announce("notice", message);
         } catch (error) {
             errorMessage.textContent = error.message;
-            errorMessage.hidden = false;
+            const field = form.elements.namedItem(error.field);
+            if (field instanceof HTMLElement && descriptions.has(field)) {
+                const description = descriptions.get(field);
+                field.setAttribute("aria-invalid", "true");
+                field.setAttribute("aria-describedby", [description, errorMessage.id].filter(Boolean).join(" "));
+                field.focus();
+            }
         }
     });
 }
 
 bindDialog("account", null, fields => {
-    const account = db.create(fields.get("name"), amountInCents(fields.get("opening")));
+    const account = db.create(fields.get("name"), amountInCents(fields.get("opening"), "opening"));
     return account.name + " opened with " + money(account.balance) + ".";
 });
 
@@ -424,7 +494,7 @@ bindDialog("transfer", () => {
     byId("transfer-key").value = key;
 }, fields => {
     const { transfer, replay } = db.transfer(
-        fields.get("from"), fields.get("to"), amountInCents(fields.get("amount")), fields.get("key"),
+        fields.get("from"), fields.get("to"), amountInCents(fields.get("amount"), "amount"), fields.get("key"),
     );
     selectedId = transfer.id;
     const selectedIndex = transfers.findIndex(item => item.id === transfer.id);
@@ -432,4 +502,14 @@ bindDialog("transfer", () => {
     return replay ? transfer.id + " replayed. No new entries or event." : transfer.id + " committed. Follow its event to the statement.";
 });
 
+function updateChartWidth(width) {
+    // A compact viewBox keeps text near its CSS size on narrow cards.
+    const nextWidth = Math.min(defaultChartWidth, Math.max(220, Math.floor(width)));
+    if (nextWidth === chartWidth) return;
+    chartWidth = nextWidth;
+    chart.setAttribute("viewBox", "0 0 " + chartWidth + " 180");
+    renderChart();
+}
+
+new ResizeObserver(([entry]) => updateChartWidth(entry.contentRect.width)).observe(chart);
 refresh();
