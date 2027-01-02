@@ -6,6 +6,12 @@ A Java money transfer service that records each movement as two equal and opposi
 
 Java 25, Spring Boot 4.1, Spring Security, PostgreSQL 18, Kafka, Testcontainers, OpenTelemetry and Grafana.
 
+## Interactive dashboard
+
+Open [dashboard/index.html](dashboard/index.html) in a browser from a local checkout. Create an account, submit a transfer and inspect its debit and credit. Replay the same request to see how idempotency prevents a second movement. The dashboard can submit 1,000 simulated transfers, show the event flow from the outbox to the statement and reconcile the two views.
+
+The dashboard runs with disposable data in the browser tab. The burst queues 1,000 asynchronous submissions together, then releases 20 groups of 50 at 90 ms intervals. The requests alternate $1 transfers between the two accounts with the highest balances. Throughput counts successful unique transfers per second. The p95 latency includes the simulated queue delay. Run `node --test dashboard/ledger.test.js` from the repository root to verify the model. For Java ledger measurements, see the [benchmark results](docs/results.md#benchmark-results). [Dashboard decision](docs/adr/0037-interactive-dashboard.md)
+
 ## Run the demo
 
 With JDK 25 and Docker running, execute this command from the repository root.
@@ -185,5 +191,6 @@ Statement lines arrive asynchronously from Kafka. Once the projection catches up
 | 8 | Verified walkthrough, OpenAPI contract and architecture diagrams |
 | 9 | Transfer lookup, cursor-paginated statements and full compensating reversals |
 | 10 | Registration, revocable sessions, account ownership and cross-user isolation tests |
+| 11 | Interactive browser dashboard for transfers, retries, event delivery and reconciliation |
 
 Read the [results](docs/results.md), the [decision records](docs/adr/) or the [technical write-up](docs/writeup/2026-11-16-ledger-consistency-under-concurrency-and-failure.md) for the experiments and trade-offs.
