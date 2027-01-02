@@ -6,6 +6,18 @@ A Java money transfer service that records each movement as two equal and opposi
 
 Java 25, Spring Boot 4.1, Spring Security, PostgreSQL 18, Kafka, Testcontainers, OpenTelemetry and Grafana.
 
+## Project walkthrough
+
+[![Ledger Lab walkthrough preview showing the dashboard and transfer journal](docs/portfolio/preview.jpg)](docs/portfolio/demo.mp4)
+
+The video follows a simulated transfer through its journal entries, request replay and statement reconciliation. Download the MP4 to play it locally. [Video transcript](docs/portfolio/transcript.md)
+
+| Material | Open |
+|---|---|
+| Technical article on the 1,500 requests/s overload experiment | [Keeping a double-entry ledger responsive under overload](docs/writeup/admission-control.md) |
+| Interview presentation | [Offline slides](docs/portfolio/slides.html) · [PDF](docs/portfolio/slides.pdf) |
+| Professional summary | [Interview pitch, résumé bullets and LinkedIn draft](docs/portfolio/pitch.md) |
+
 ## Interactive dashboard
 
 Open [dashboard/index.html](dashboard/index.html) in a browser from a local checkout. Create an account, submit a transfer and inspect its debit and credit. Replay the same request to see how idempotency prevents a second movement. The dashboard can submit 1,000 simulated transfers, show the event flow from the outbox to the statement and reconcile the two views.
@@ -192,5 +204,6 @@ Statement lines arrive asynchronously from Kafka. Once the projection catches up
 | 9 | Transfer lookup, cursor-paginated statements and full compensating reversals |
 | 10 | Registration, revocable sessions, account ownership and cross-user isolation tests |
 | 11 | Interactive browser dashboard for transfers, retries, event delivery and reconciliation |
+| 12 | Technical article, recorded dashboard walkthrough and interview materials |
 
 Read the [results](docs/results.md), the [decision records](docs/adr/) or the [technical write-up](docs/writeup/2026-11-16-ledger-consistency-under-concurrency-and-failure.md) for the experiments and trade-offs.

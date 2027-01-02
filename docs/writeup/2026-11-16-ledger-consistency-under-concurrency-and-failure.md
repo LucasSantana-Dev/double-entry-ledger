@@ -1,6 +1,6 @@
 # Keeping a ledger consistent under concurrency and failure, with tests as the evidence
 
-> Draft, not published.
+> Historical case study covering phases 1 through 4 in November 2026. Later phases added admission control and authenticated access. [Follow-up on overload](admission-control.md) · [Current project](../../README.md)
 
 A money transfer service has one job that matters more than the rest: money is never created, lost or counted twice. Most of the ways it breaks involve more than one request. Two requests debit the same account at the same moment. A client times out and sends the same transfer again. The process commits to the database and dies before telling Kafka. Kafka delivers an event twice. A test suite that runs one request at a time on the happy path sees none of them.
 
@@ -24,7 +24,7 @@ Idempotency keys live in PostgreSQL, written in the same transaction as the tran
 
 Most of the evidence comes from `ConcurrentTransfersInvariantTest`. It fires a seeded random workload on virtual threads: transfers in both directions between the same accounts, 30% of them touching one hot account, amounts large enough that some must fail for insufficient funds, and 10% of requests sent twice at the same time with the same idempotency key. Then it audits the database directly for seven invariants: balances sum to zero, no customer balance is negative, every balance equals the sum of its entries, every transfer is exactly two cancelling entries, no key produced more than one transfer, every transfer has its key stored, and entries cannot be updated or deleted. Any unexpected exception fails the run, so a single deadlock breaks the build. A client-side model of every transfer reported as created must also match the stored transfers and every final balance.
 
-Two recorded runs on 2026-11-13 ([README](../../README.md#what-the-tests-prove)):
+Two recorded runs took place on 2026-11-13. [Invariant results](../results.md#what-the-tests-prove)
 
 | Seed | Submissions | Created | Replayed | Insufficient funds | 409 then retried | Violations |
 |---|---|---|---|---|---|---|
@@ -53,7 +53,7 @@ The benchmark ran on a GitHub-hosted runner (4 vCPU AMD EPYC 9V45, Java 25): 24 
 | optimistic | 1,813 / 1,043 / 292 | 391 / 676 / 745 | 16,158 |
 | serializable | 1,557 / 808 / 228 | 446 / 830 / 917 | 13,186 |
 
-The strategies that wait on a row lock degrade gradually as contention grows and never returned a 503. The strategies that abort collapse under a hot account: at 90% hot they create 3 to 4 times fewer transfers than conditional update, and thousands of requests per minute end in 503. Conditional update beats pessimistic in every cell, by 9%, 10% and 28% at 0%, 30% and 90% hot, because it saves a round trip per account. It became the default ([ADR 0020](../adr/0020-default-strategy-conditional-update.md)). The cost is that the rule "the balance covers the debit" now lives in a SQL predicate instead of the entity.
+The strategies that wait on a row lock degraded gradually as contention grew and returned zero 503s in this closed-load benchmark. At 90% hot, optimistic and serializable created 292 and 228 transfers per second respectively, compared with 983 for conditional update. Thousands of retries per minute exhausted their retry budget and returned 503. Conditional update beat pessimistic in every cell by 9%, 10% and 28% at 0%, 30% and 90% hot. It saves a round trip per account and became the default. The sufficient-funds rule now lives in a SQL predicate. The current service can also return 503 under overload through its admission filter. [Default strategy](../adr/0020-default-strategy-conditional-update.md) · [Admission control experiment](admission-control.md)
 
 The same benchmark compared virtual and platform threads. Virtual threads did not raise throughput: 10 database connections cap the work in flight, so more request threads only queue. They kept the platform thread count flat (22 against 215 at 1,024 users) and used about 170 MB more heap at that load. All of this is one run on a shared VM, so the comparison between cells is the result and the absolute values will differ elsewhere.
 
@@ -84,7 +84,7 @@ Asynchronous systems usually lose the trace at the queue, and here the relay sen
 
 Metrics cover what the stock meters do not ([ADR 0022](../adr/0022-otel-lgtm-stack-metrics-and-logs.md)): pending and parked outbox rows and the age of the oldest pending one, retries and 503s tagged by strategy and operation, the differences found by the last scheduled reconciliation and the time of its last success, and dead-lettered statement events. `ObservabilityMetricsTest` pauses Kafka and checks that the pending count and the oldest age rise and fall back after the drain, and that under a hot account the 503 counter equals the 503 responses. `OtlpExportSmokeTest` sends a transfer to a real `grafana/otel-lgtm` container and checks that its trace and a ledger metric arrive.
 
-`docker compose up` starts the application, PostgreSQL, Kafka and Grafana with a provisioned dashboard. The [README](../../README.md#observability-and-deployment) shows it during a 150 s Kafka pause, with the outbox backlog climbing and draining, and a trace in Tempo where the wait in the outbox sits between the request and the send span.
+`docker compose up` starts the application, PostgreSQL, Kafka and Grafana with a provisioned dashboard. The screenshots show the outbox backlog climbing and draining during a 150 s Kafka pause and a Tempo trace with the outbox wait between the request and the send span. [Observability results](../results.md#observability-and-deployment)
 
 The service also runs on Kubernetes ([ADR 0024](../adr/0024-kubernetes-on-kind-in-ci.md)): a multi-stage Dockerfile, Kustomize manifests with PostgreSQL and single-node KRaft Kafka as StatefulSets, and a GitHub Actions workflow that creates a kind cluster, deploys, waits for the rollouts and runs a smoke test that ends with the transfer's statement lines in the database.
 
@@ -93,11 +93,11 @@ The service also runs on Kubernetes ([ADR 0024](../adr/0024-kubernetes-on-kind-i
 - The invariants held on every recorded run, for all four strategies, including 21,975 submissions with duplicate keys sent concurrently. The test fails on any deadlock or lock timeout as well as on a broken balance.
 - Under contention, how a strategy handles a conflict matters more than how it detects one. Waiting on a row lock kept throughput at 983 created transfers per second at 90% hot with conditional update; retrying after an abort fell to 292 and 228.
 - With a 10-connection pool as the bottleneck, virtual threads kept the thread count flat and left throughput where it was.
-- At-least-once delivery plus a dedup row in the consumer's own transaction gave exactly-once application under every injected fault, without Kafka transactions.
+- Kafka delivered events at least once. The consumer's transactional deduplication applied each event once to the statement under every injected fault.
 
 ## Limits and what was left out
 
-The benchmark is one run with 5 repetitions per cell, so the intervals are coarse. PostgreSQL's CPU and the wait for a pool connection were not measured, and fresh tables per cell leave bloat over hours uncovered.
+The phase 2 benchmark used one runner with 5 repetitions per cell, so the intervals are coarse. That experiment did not measure PostgreSQL CPU or database connection wait. Fresh tables per cell leave bloat over hours uncovered.
 
 There is one application instance and one active relay by design, so publishing is bounded by one batch at a time. The statement consumer shares the application and database with the ledger, though it touches only its own schema. Kafka and PostgreSQL are single nodes everywhere.
 
