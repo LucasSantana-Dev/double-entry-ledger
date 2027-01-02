@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Ledger Lab | Double-entry ledger</title>
+  <link rel="icon" href="brand/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="brand/favicon.svg" type="image/svg+xml" sizes="any">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="ledger.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to dashboard</a>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2.5 8.3M3 4v6h6"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 5v14l11-7z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-account" viewBox="0 0 24 24"><path d="M3 8 12 3l9 5M3 10h18M5 19h14M7 10v9m5-9v9m5-9v9M3 22h18"/></symbol>
+    <symbol id="i-entries" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M2 12h4l3-6 4 12 3-6h6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-transfer" viewBox="0 0 24 24"><path d="M3 7h17m-4-4 4 4-4 4m5 6H4m4-4-4 4 4 4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-5-5 5 5-5 5"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <img class="brand" src="brand/horizontal.svg" alt="Ledger Lab" width="896" height="256">
+      <div class="header-actions">
+        <span class="pill simulation"><span class="dot"></span> Simulation</span>
+        <button class="button quiet" id="reset" type="button"><svg class="icon" aria-hidden="true"><use href="#i-reset"></use></svg> Reset</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" id="main" tabindex="-1">
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <h1 id="page-title">Double-entry ledger</h1>
+        <p class="intro-description">Move simulated funds and follow each transfer from the journal to the statement.</p>
+      </div>
+      <button class="button primary run-button" id="run-burst" type="button"><svg class="icon" aria-hidden="true"><use id="run-icon" href="#i-play"></use></svg> <span id="run-label">Run 1,000 transfers</span></button>
+    </section>
+
+    <section class="stats" aria-label="Ledger at a glance">
+      <article class="stat">
+        <div class="stat-title"><span class="stat-icon violet"><svg class="icon" aria-hidden="true"><use href="#i-account"></use></svg></span><h2>Accounts</h2></div>
+        <p class="stat-value" id="account-count">0</p>
+        <p class="stat-detail" id="total-balance">$0.00 in balances</p>
+      </article>
+      <article class="stat">
+        <div class="stat-title"><span class="stat-icon blue"><svg class="icon" aria-hidden="true"><use href="#i-entries"></use></svg></span><h2>Journal entries</h2></div>
+        <p class="stat-value" id="entry-count">0</p>
+        <p class="stat-detail" id="transfer-count">0 committed transfers</p>
+      </article>
+      <article class="stat">
+        <div class="stat-title"><span class="stat-icon green"><svg class="icon" aria-hidden="true"><use href="#i-activity"></use></svg></span><h2>Simulated throughput</h2></div>
+        <p class="stat-value"><span id="throughput" class="metric-placeholder">Not run</span> <span id="throughput-unit" class="unit" hidden>tx/s</span></p>
+        <p class="stat-detail">Last burst in browser</p>
+      </article>
+      <article class="stat">
+        <div class="stat-title"><span class="stat-icon amber"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg></span><h2>Simulated p95 latency</h2></div>
+        <p class="stat-value"><span id="p95" class="metric-placeholder">Not run</span> <span id="p95-unit" class="unit" hidden>ms</span></p>
+        <p class="stat-detail">Includes simulated queue time</p>
+      </article>
+    </section>
+
+    <p id="notice" class="notice" role="status"></p>
+
+    <div class="overview-grid">
+      <section class="card activity" aria-labelledby="activity-title">
+        <div class="card-head">
+          <div>
+            <h2 id="activity-title">Transfer activity</h2>
+            <p id="chart-caption">Amounts across the latest transfers</p>
+          </div>
+          <span class="chart-key" id="chart-key"><span class="dot"></span> Transfer amount</span>
+        </div>
+        <svg id="chart" class="chart" viewBox="0 0 560 180" role="img" aria-label="Transfer activity">
+          <defs>
+            <linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#6961e9" stop-opacity=".21"/>
+              <stop offset="1" stop-color="#6961e9" stop-opacity=".025"/>
+            </linearGradient>
+          </defs>
+          <g id="chart-content"></g>
+        </svg>
+        <div class="burst-progress" id="burst-progress" hidden>
+          <div class="progress-heading">
+            <label for="progress">Burst progress</label>
+            <span id="progress-count">0 / 1,000</span>
+          </div>
+          <progress id="progress" value="0" max="1000"></progress>
+          <p id="burst-result"></p>
+        </div>
+      </section>
+      <section class="card" aria-labelledby="accounts-title">
+        <div class="card-head">
+          <div>
+            <h2 id="accounts-title">Accounts</h2>
+            <p>Simulated USD balances</p>
+          </div>
+          <button class="button outline compact" id="open-account" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg> New account</button>
+        </div>
+        <ul class="account-list" id="accounts" tabindex="0" aria-labelledby="accounts-title"></ul>
+      </section>
+    </div>
+
+    <div class="detail-grid">
+      <section class="card" aria-labelledby="journal-title">
+        <div class="card-head">
+          <div>
+            <h2 id="journal-title" tabindex="-1">Transfer journal</h2>
+            <p>Select a transfer to inspect its entries and events.</p>
+          </div>
+          <button class="button outline compact" id="open-transfer" type="button"><svg class="icon" aria-hidden="true"><use href="#i-transfer"></use></svg> New transfer</button>
+        </div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable transfer journal">
+          <table role="table">
+            <thead role="rowgroup">
+              <tr role="row"><th scope="col" role="columnheader">Transfer</th><th scope="col" role="columnheader">Route</th><th scope="col" role="columnheader">Amount</th><th scope="col" role="columnheader">Event</th></tr>
+            </thead>
+            <tbody id="journal" role="rowgroup"></tbody>
+          </table>
+        </div>
+        <div class="table-footer">
+          <span id="journal-count"></span>
+          <div class="paginator">
+            <button class="button outline icon-button" id="newer" aria-label="Newer transfers" type="button"><svg class="icon" aria-hidden="true"><use href="#i-prev"></use></svg></button>
+            <button class="button outline icon-button" id="older" aria-label="Older transfers" type="button"><svg class="icon" aria-hidden="true"><use href="#i-next"></use></svg></button>
+          </div>
+        </div>
+      </section>
+      <section class="card inspector" aria-labelledby="inspector-title">
+        <div class="card-head">
+          <div>
+            <h2 id="inspector-title" tabindex="-1">Transfer details</h2>
+            <p id="inspected-id"></p>
+          </div>
+          <span class="pill" id="selected-status"></span>
+        </div>
+        <div class="inspection">
+          <a class="journal-back" href="#journal-title">Back to transfer journal</a>
+          <p id="no-selection">Select a transfer from the journal.</p>
+          <div id="selection" hidden>
+            <dl class="key-details">
+              <dt>Idempotency key</dt>
+              <dd><code id="inspected-key"></code></dd>
+            </dl>
+            <h3>Journal entries</h3>
+            <ul class="entry-list" id="entries"></ul>
+            <div class="subhead">
+              <h3>Simulated Kafka flow</h3>
+              <button class="text-button" id="redeliver" type="button">Redeliver event</button>
+            </div>
+            <ol class="pipeline" id="pipeline" aria-label="Event delivery status">
+              <li><span class="step-icon" aria-hidden="true"></span>Outbox</li>
+              <li><span class="step-icon" aria-hidden="true"></span>Kafka</li>
+              <li><span class="step-icon" aria-hidden="true"></span>Statement</li>
+            </ol>
+            <p class="flow-note">The consumer applies each event once, even if Kafka delivers it again.</p>
+            <p class="action-feedback" id="inspection-feedback" role="status"></p>
+            <button class="button outline full-width" type="button" id="replay"><svg class="icon" aria-hidden="true"><use href="#i-reset"></use></svg> Replay request</button>
+          </div>
+        </div>
+        <div class="reconciliation">
+          <div>
+            <h3>Reconciliation</h3>
+            <p class="reconciliation-status" id="reconciliation-status" role="status">Compare balances against the journal and statement.</p>
+          </div>
+          <button class="button outline compact" id="reconcile" type="button"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg> Reconcile</button>
+        </div>
+      </section>
+    </div>
+
+    <footer class="footer">
+      <span>Ledger Lab</span>
+      <span>Runs locally in this tab · Simulated data and metrics</span>
+    </footer>
+  </main>
+
+  <dialog id="reset-dialog" aria-labelledby="reset-dialog-title" aria-describedby="reset-dialog-description">
+    <form method="dialog">
+      <div class="dialog-head">
+        <div>
+          <h2 id="reset-dialog-title">Reset simulation?</h2>
+          <p id="reset-dialog-description">This removes the accounts, transfers and run results added in this tab and restores the starting data.</p>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button class="button outline" type="submit" value="cancel" autofocus>Keep simulation</button>
+        <button class="button primary" type="submit" value="reset">Reset simulation</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="account-dialog" aria-labelledby="account-dialog-title">
+    <form id="account-form" novalidate>
+      <div class="dialog-head">
+        <div>
+          <h2 id="account-dialog-title">New account</h2>
+          <p>Set a starting balance for the simulation.</p>
+        </div>
+        <button class="button quiet icon-button" type="button" data-close aria-label="Close new account form"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+      </div>
+      <label for="account-name">Account name</label>
+      <input id="account-name" name="name" required maxlength="80" autocomplete="off" autofocus>
+      <label for="account-opening">Opening balance (USD)</label>
+      <input id="account-opening" name="opening" required inputmode="decimal" autocomplete="off" value="500.00">
+      <p class="form-error" id="account-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="button outline" type="button" data-close>Cancel</button>
+        <button class="button primary">Create account</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="transfer-dialog" aria-labelledby="transfer-dialog-title">
+    <form id="transfer-form" novalidate>
+      <div class="dialog-head">
+        <div>
+          <h2 id="transfer-dialog-title">New transfer</h2>
+          <p>Move simulated funds between accounts.</p>
+        </div>
+        <button class="button quiet icon-button" type="button" data-close aria-label="Close new transfer form"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+      </div>
+      <div class="form-grid">
+        <div>
+          <label for="transfer-from">From</label>
+          <select id="transfer-from" name="from" autofocus required></select>
+        </div>
+        <div>
+          <label for="transfer-to">To</label>
+          <select id="transfer-to" name="to" required></select>
+        </div>
+      </div>
+      <label for="transfer-amount">Amount (USD)</label>
+      <input id="transfer-amount" name="amount" inputmode="decimal" autocomplete="off" required value="25.00">
+      <label for="transfer-key">Idempotency key</label>
+      <input id="transfer-key" name="key" required maxlength="128" autocomplete="off" spellcheck="false" aria-describedby="key-hint">
+      <p class="field-note" id="key-hint">Use the same key and transfer details to see a replay.</p>
+      <p class="form-error" id="transfer-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="button outline" type="button" data-close>Cancel</button>
+        <button class="button primary">Send transfer</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
