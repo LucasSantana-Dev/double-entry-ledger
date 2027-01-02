@@ -8,7 +8,7 @@ services:
     build: .
     image: double-entry-ledger:local
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/ledger
       SPRING_DATASOURCE_USERNAME: ledger
@@ -86,7 +86,7 @@ services:
     # Demo backend: OpenTelemetry Collector, Prometheus, Tempo, Loki and Grafana in one image.
     image: grafana/otel-lgtm:0.40.0
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./deploy/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/ledger.yaml:ro
       - ./deploy/grafana/dashboards:/otel-lgtm/ledger-dashboards:ro
