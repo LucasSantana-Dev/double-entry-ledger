@@ -215,7 +215,7 @@
       <label for="account-name">Account name</label>
       <input id="account-name" name="name" required maxlength="80" autocomplete="off" autofocus>
       <label for="account-opening">Opening balance (USD)</label>
-      <input id="account-opening" name="opening" required inputmode="decimal" value="500.00">
+      <input id="account-opening" name="opening" required inputmode="decimal" autocomplete="off" value="500.00">
       <p class="form-error" id="account-error" role="alert"></p>
       <div class="dialog-actions">
         <button class="button outline" type="button" data-close>Cancel</button>
@@ -244,9 +244,9 @@
         </div>
       </div>
       <label for="transfer-amount">Amount (USD)</label>
-      <input id="transfer-amount" name="amount" inputmode="decimal" required value="25.00">
+      <input id="transfer-amount" name="amount" inputmode="decimal" autocomplete="off" required value="25.00">
       <label for="transfer-key">Idempotency key</label>
-      <input id="transfer-key" name="key" required maxlength="128" autocomplete="off" aria-describedby="key-hint">
+      <input id="transfer-key" name="key" required maxlength="128" autocomplete="off" spellcheck="false" aria-describedby="key-hint">
       <p class="field-note" id="key-hint">Use the same key and transfer details to see a replay.</p>
       <p class="form-error" id="transfer-error" role="alert"></p>
       <div class="dialog-actions">

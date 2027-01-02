@@ -10,6 +10,9 @@ const stages = ["Outbox", "Kafka", "Statement"];
 const tones = ["violet", "blue", "green", "amber"];
 const pageSize = 5;
 const burstSize = 1_000;
+const chart = byId("chart");
+const defaultChartWidth = 560;
+let chartWidth = defaultChartWidth;
 let db = new Ledger();
 let accountById = new Map();
 let nameCounts = new Map();
@@ -190,8 +193,8 @@ function renderChart() {
     const max = Math.max(1, ...values);
     const scale = 10 ** Math.floor(Math.log10(max));
     const top = Math.ceil(max / scale) * scale;
-    const left = 64;
-    const right = 549;
+    const left = chartWidth === defaultChartWidth ? 64 : 72;
+    const right = chartWidth - 11;
     const topY = 12;
     const baseline = 149;
     const nodes = [];
@@ -220,14 +223,15 @@ function renderChart() {
             nodes.push(marker);
         });
     }
-    const tickIndices = new Set([0, Math.round((values.length - 1) / 2), values.length - 1]);
+    const tickIndices = new Set([0, values.length - 1]);
+    if (right - left >= 240) tickIndices.add(Math.round((values.length - 1) / 2));
     for (const index of tickIndices) {
         if (!names[index]) continue;
         const alignment = index === 0 ? "start" : index === values.length - 1 ? "end" : "middle";
         nodes.push(svg("text", { x: points[index][0], y: 174, "text-anchor": alignment }, names[index]));
     }
     const series = names.map((name, i) => name + " " + readableValue(values[i])).join(", ");
-    byId("chart").setAttribute("aria-label", (plotBurst ? "Simulated throughput by batch. " : "Recent transfer amounts. ") + series);
+    chart.setAttribute("aria-label", (plotBurst ? "Simulated throughput by batch. " : "Recent transfer amounts. ") + series);
     text("chart-caption", plotBurst ? "Successful transfers per second by batch" : "Amounts across the latest transfers");
     const chartKey = byId("chart-key");
     chartKey.replaceChildren(element("span", undefined, "dot"), plotBurst ? "Simulated throughput" : "Transfer amount");
@@ -498,4 +502,14 @@ bindDialog("transfer", () => {
     return replay ? transfer.id + " replayed. No new entries or event." : transfer.id + " committed. Follow its event to the statement.";
 });
 
+function updateChartWidth(width) {
+    // A compact viewBox keeps text near its CSS size on narrow cards.
+    const nextWidth = Math.min(defaultChartWidth, Math.max(220, Math.floor(width)));
+    if (nextWidth === chartWidth) return;
+    chartWidth = nextWidth;
+    chart.setAttribute("viewBox", "0 0 " + chartWidth + " 180");
+    renderChart();
+}
+
+new ResizeObserver(([entry]) => updateChartWidth(entry.contentRect.width)).observe(chart);
 refresh();
