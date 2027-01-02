@@ -1,5 +1,9 @@
 # Double-entry ledger
 
+**[Try Ledger Lab in your browser](https://lucassantana-dev.github.io/double-entry-ledger/)**
+
+The demo uses simulated data and runs without setup or sign-in.
+
 [![CI](https://github.com/LucasSantana-Dev/double-entry-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/LucasSantana-Dev/double-entry-ledger/actions/workflows/ci.yml)
 
 A Java money transfer service that records each movement as two equal and opposite entries. It uses PostgreSQL transactions to prevent concurrent spending from overdrawing an account, and idempotency keys to keep client retries from moving money twice.
@@ -20,7 +24,9 @@ The video follows a simulated transfer through its journal entries, request repl
 
 ## Interactive dashboard
 
-Open [dashboard/index.html](dashboard/index.html) in a browser from a local checkout. Create an account, submit a transfer and inspect its debit and credit. Replay the same request to see how idempotency prevents a second movement. The dashboard can submit 1,000 simulated transfers, show the event flow from the outbox to the statement and reconcile the two views.
+To try a transfer, send $125 from Treasury to Checking. The journal shows a $125 debit from Treasury and a $125 credit to Checking. Choose **Replay request** to see the same transfer returned without a second debit or credit. Once the event reaches **Statement**, choose **Reconcile** to confirm that the journal and statement balances agree.
+
+You can also create accounts, follow events from the outbox to the statement, or run a burst of 1,000 simulated requests. To run the same demo offline, open [dashboard/index.html](dashboard/index.html) from a local checkout.
 
 The dashboard runs with disposable data in the browser tab. The burst queues 1,000 asynchronous submissions together, then releases 20 groups of 50 at 90 ms intervals. The requests alternate $1 transfers between the two accounts with the highest balances. Throughput counts successful unique transfers per second. The p95 latency includes the simulated queue delay. Run `node --test dashboard/ledger.test.js` from the repository root to verify the model. For Java ledger measurements, see the [benchmark results](docs/results.md#benchmark-results). [Dashboard decision](docs/adr/0037-interactive-dashboard.md)
 
